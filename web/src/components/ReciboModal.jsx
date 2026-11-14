@@ -29,7 +29,7 @@ function etiquetaPago(p) {
  * ningun dialogo; si no, cae al window.print() de siempre. Se queda en
  * pantalla despues por si hay que reimprimir.
  */
-export default function ReciboModal({ order, splitCount, tenant, onClose, autoPrint = true }) {
+export default function ReciboModal({ order, splitCount, tenant, onClose, autoPrint = true, abreCajon = true }) {
   const items = order.items.filter((i) => i.status === 'ACTIVE')
   const descuento = Number(order.discountAmount) || 0
   const propina = Number(order.tipAmount) || 0
@@ -110,7 +110,9 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
       window.print()
       return
     }
-    if (order.payments.some((p) => p.method === 'EFECTIVO')) await abrirCajon()
+    // Al reimprimir una factura vieja (abreCajon=false) el pago ya ocurrio:
+    // abrir el cajon ahi no tiene motivo.
+    if (abreCajon && order.payments.some((p) => p.method === 'EFECTIVO')) await abrirCajon()
   }
 
   useEffect(() => {

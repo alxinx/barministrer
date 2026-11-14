@@ -6,6 +6,7 @@ import { Icon } from '../components/Icons'
 import { useAuth } from '../context/AuthContext'
 import { construirTicket } from '../lib/escpos'
 import * as printer from '../lib/printer'
+import ConfirmModal from '../components/ConfirmModal'
 
 export default function DatosBar() {
   const navigate = useNavigate()
@@ -23,6 +24,8 @@ export default function DatosBar() {
   const [errorImpresora, setErrorImpresora] = useState('')
   const [anchoPapel, setAnchoPapelState] = useState(printer.anchoColumnas())
   const [modoSim, setModoSimState] = useState(printer.modoSimulador())
+  const [pinCajon, setPinCajonState] = useState(printer.pinCajon())
+  const [confirmandoDesemparejar, setConfirmandoDesemparejar] = useState(false)
 
   useEffect(() => {
     api('/tenant').then(setTenant)
@@ -40,6 +43,32 @@ export default function DatosBar() {
     } finally {
       setEmparejando(false)
     }
+  }
+
+  async function desemparejarImpresora() {
+    setConfirmandoDesemparejar(false)
+    setErrorImpresora('')
+    try {
+      await printer.desemparejar()
+    } catch (err) {
+      setErrorImpresora(err.message)
+    } finally {
+      setImpresoraConectada(printer.estaConectada())
+    }
+  }
+
+  function cambiarPinCajon(pin) {
+    printer.setPinCajon(pin)
+    setPinCajonState(pin)
+  }
+
+  // A diferencia del cobro (que nunca debe frenarse por la impresora), aqui
+  // si se muestra el error: es la pantalla donde se diagnostica el cajon. El
+  // detalle tecnico del fallo queda en consola (ver imprimirSilencioso).
+  async function probarCajon() {
+    setErrorImpresora('')
+    const ok = await printer.abrirCajon()
+    if (!ok) setErrorImpresora('No se pudo enviar el pulso. Revisa que la impresora siga emparejada y conectada.')
   }
 
   function cambiarAnchoPapel(n) {
@@ -274,9 +303,16 @@ export default function DatosBar() {
                     <span className={`w-2 h-2 rounded-full ${impresoraConectada ? 'bg-libre' : 'bg-muted'}`} />
                     {impresoraConectada ? 'Impresora emparejada' : 'Sin emparejar'}
                   </span>
-                  <button type="button" onClick={emparejarImpresora} disabled={emparejando} className="btn-ghost text-sm">
-                    {emparejando ? 'Abriendo selector…' : impresoraConectada ? 'Volver a emparejar' : 'Emparejar impresora'}
-                  </button>
+                  <div className="flex gap-2">
+                    {impresoraConectada && (
+                      <button type="button" onClick={() => setConfirmandoDesemparejar(true)} className="btn-ghost text-sm">
+                        Desemparejar impresora
+                      </button>
+                    )}
+                    <button type="button" onClick={emparejarImpresora} disabled={emparejando} className="btn-ghost text-sm">
+                      {emparejando ? 'Abriendo selector…' : impresoraConectada ? 'Volver a emparejar' : 'Emparejar impresora'}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -302,11 +338,28 @@ export default function DatosBar() {
                     </div>
                   </div>
 
+                  <div>
+                    <label className="label">Pin del cajón</label>
+                    <div className="flex gap-2">
+                      {[2, 5].map((pin) => (
+                        <button
+                          key={pin}
+                          type="button"
+                          onClick={() => cambiarPinCajon(pin)}
+                          className={`btn-ghost text-sm ${pinCajon === pin ? 'border-amber text-ink' : ''}`}
+                        >
+                          Pin {pin}{pin === 2 ? ' (estándar)' : ''}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted mt-1">Si el cajón no abre con uno, prueba con el otro.</p>
+                  </div>
+
                   <div className="flex gap-2">
                     <button type="button" onClick={probarImpresora} className="btn-ghost text-sm">
                       Imprimir tirilla de prueba
                     </button>
-                    <button type="button" onClick={() => printer.abrirCajon()} className="btn-ghost text-sm">
+                    <button type="button" onClick={probarCajon} className="btn-ghost text-sm">
                       Abrir cajón
                     </button>
                   </div>
@@ -416,6 +469,16 @@ export default function DatosBar() {
       <button onClick={guardar} disabled={saving} className="btn-primary w-full">
         {saving ? 'Guardando…' : guardado ? 'Guardado ✓' : 'Guardar'}
       </button>
+      {confirmandoDesemparejar && (
+        <ConfirmModal
+          title="Desemparejar impresora"
+          message="Este computador deja de imprimir directo y de abrir el cajón: las tirillas saldrán con el diálogo de impresión de Chrome hasta que alguien vuelva a emparejar."
+          confirmLabel="Desemparejar"
+          confirmIcon={Icon.x}
+          onConfirm={desemparejarImpresora}
+          onCancel={() => setConfirmandoDesemparejar(false)}
+        />
+      )}
     </div>
   )
 }

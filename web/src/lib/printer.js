@@ -10,6 +10,8 @@
 const CLAVE_BAUD = 'licorplus:impresora:baudRate'
 const CLAVE_ANCHO = 'licorplus:impresora:ancho'
 const CLAVE_SIMULADOR = 'licorplus:impresora:simulador'
+const CLAVE_PIN_CAJON = 'licorplus:impresora:pinCajon'
+const CLAVE_PUERTO = 'licorplus:impresora:puerto'
 
 let puerto = null
 
@@ -38,6 +40,17 @@ export function setAnchoColumnas(n) {
   localStorage.setItem(CLAVE_ANCHO, String(n))
 }
 
+// Pin del conector RJ11 por el que la impresora manda el pulso al cajon: 2
+// es el estandar, pero hay cajones cableados al 5. Depende del hardware de
+// cada bar, asi que se guarda por equipo, igual que el ancho del papel.
+export function pinCajon() {
+  return localStorage.getItem(CLAVE_PIN_CAJON) === '5' ? 5 : 2
+}
+
+export function setPinCajon(pin) {
+  localStorage.setItem(CLAVE_PIN_CAJON, String(pin))
+}
+
 function baudRate() {
   return Number(localStorage.getItem(CLAVE_BAUD)) || 9600
 }
@@ -54,13 +67,26 @@ export async function reconectar() {
   try {
     const autorizados = await navigator.serial.getPorts()
     if (autorizados.length === 0) return false
-    puerto = autorizados[0]
-    if (!puerto.readable) await puerto.open({ baudRate: baudRate() })
+    // Chrome recuerda TODOS los puertos que se autorizaron alguna vez (otra
+    // impresora, un adaptador USB-serial): tomar el primero a ciegas puede
+    // mandar los bytes a un dispositivo que no es la impresora, sin error.
+    const elegido = autorizados.find((p) => idPuerto(p) === localStorage.getItem(CLAVE_PUERTO)) || autorizados[0]
+    if (!elegido.readable) await elegido.open({ baudRate: baudRate() })
+    puerto = elegido
     return true
-  } catch {
+  } catch (err) {
+    // No se lanza (quien imprime cae a window.print()), pero se deja en
+    // consola: un puerto tomado por otra pestaña o programa termina aqui, y
+    // sin este log el cajon "no abre" sin ninguna pista.
+    console.warn('[impresora] no se pudo abrir el puerto:', err)
     puerto = null
     return false
   }
+}
+
+function idPuerto(p) {
+  const { usbVendorId, usbProductId } = p.getInfo()
+  return usbVendorId ? `${usbVendorId}:${usbProductId}` : ''
 }
 
 // Requiere un gesto del usuario (click de un boton): solo aqui el navegador
@@ -68,20 +94,49 @@ export async function reconectar() {
 export async function emparejar() {
   if (!disponible()) throw new Error('Este navegador no soporta impresion directa (usa Chrome o Edge).')
   const seleccionado = await navigator.serial.requestPort()
-  await seleccionado.open({ baudRate: baudRate() })
+  // Volver a emparejar el mismo puerto: ya esta abierto y open() lanzaria
+  // "The port is already open". Si es otro, se suelta el anterior.
+  if (puerto && puerto !== seleccionado && puerto.readable) await puerto.close().catch(() => {})
+  if (!seleccionado.readable) await seleccionado.open({ baudRate: baudRate() })
   puerto = seleccionado
+  localStorage.setItem(CLAVE_PUERTO, idPuerto(seleccionado))
   return true
 }
 
-export async function enviar(bytes) {
-  if (!estaConectada()) return false
-  const writer = puerto.writable.getWriter()
-  try {
-    await writer.write(bytes)
-    return true
-  } finally {
-    writer.releaseLock()
-  }
+// Suelta el puerto y le quita el permiso a Chrome en ESTE equipo: despues de
+// esto reconectar() ya no lo encuentra y se imprime con window.print() hasta
+// volver a emparejar. forget() no existe en Chrome < 103; ahi solo se cierra
+// y el permiso se quita a mano en la configuracion del sitio.
+export async function desemparejar() {
+  const actual = puerto
+  puerto = null
+  localStorage.removeItem(CLAVE_PUERTO)
+  if (!actual) return
+  if (actual.readable) await actual.close().catch(() => {})
+  if (typeof actual.forget === 'function') await actual.forget()
+}
+
+// Una tirilla con logo tarda segundos en salir a 9600 baud, y mientras tanto
+// el writer tiene el puerto bloqueado. Si en ese rato llega otra escritura
+// (tocar "Imprimir" de nuevo, el pulso del cajon, otra reimpresion), getWriter()
+// lanzaba "WritableStream is locked". Por eso todas pasan por esta fila y
+// salen una detras de otra.
+let fila = Promise.resolve()
+
+export function enviar(bytes) {
+  const turno = fila.then(async () => {
+    if (!estaConectada()) return false
+    const writer = puerto.writable.getWriter()
+    try {
+      await writer.write(bytes)
+      return true
+    } finally {
+      writer.releaseLock()
+    }
+  })
+  // Un fallo no debe trabar las escrituras que vienen detras en la fila.
+  fila = turno.catch(() => {})
+  return turno
 }
 
 // Intenta reconectar con el puerto ya autorizado (por si la pagina acaba de
@@ -98,12 +153,20 @@ export async function imprimirSilencioso(bytes) {
   }
   const conectado = estaConectada() || (await reconectar())
   if (!conectado) return false
-  return enviar(bytes)
+  // Ninguna pantalla que imprime atrapa errores: si la escritura falla
+  // (cable suelto, impresora apagada) se devuelve false para que caiga a
+  // window.print() en vez de un "Uncaught (in promise)" sin aviso.
+  try {
+    return await enviar(bytes)
+  } catch (err) {
+    console.error('[impresora] fallo al escribir en el puerto:', err)
+    return false
+  }
 }
 
-// ESC p 0 25 250: pulso en el pin 2 del conector RJ11 del cajon, enganchado
-// a la impresora. Codigo pedido por Alejo, estandar en la enorme mayoria de
-// impresoras ESC/POS con cajon conectado.
+// ESC p m 25 250: pulso de 50 ms en el conector RJ11 del cajon, enganchado a
+// la impresora. m = 0 -> pin 2 (estandar), m = 1 -> pin 5 (ver pinCajon).
 export async function abrirCajon() {
-  return imprimirSilencioso(new Uint8Array([0x1b, 0x70, 0x00, 0x19, 0xfa]))
+  const m = pinCajon() === 5 ? 0x01 : 0x00
+  return imprimirSilencioso(new Uint8Array([0x1b, 0x70, m, 0x19, 0xfa]))
 }

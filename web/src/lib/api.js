@@ -38,6 +38,9 @@ export const token = {
 export async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch(`${BASE}/api${path}`, {
     method,
+    // Un POS no puede mostrar plata de una respuesta guardada: el navegador
+    // nunca reusa una respuesta del API, siempre va al servidor.
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       ...(token.get() && { Authorization: `Bearer ${token.get()}` }),

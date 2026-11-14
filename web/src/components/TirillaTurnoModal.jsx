@@ -23,6 +23,7 @@ export default function TirillaTurnoModal({
   tenant,
   onClose,
   autoPrint = false,
+  onImpreso,
 }) {
   const mismaPersona = shift.closedBy && shift.closedBy.id === shift.openedBy.id
   const resumenPreparados = preparados?.resumen || []
@@ -74,9 +75,23 @@ export default function TirillaTurnoModal({
     if (!ok) window.print()
   }
 
+  // Recien cerrado el turno: se imprime solo y, apenas sale (o se cierra el
+  // dialogo de window.print()), se sigue de largo con onImpreso -- el cajero
+  // no tiene que cerrar el modal a mano para volver a vender. Si algo falla
+  // armando la tirilla, igual se sigue: el turno ya quedo cerrado.
+  async function imprimirYSeguir() {
+    try {
+      await imprimir()
+    } catch (err) {
+      console.error('[tirilla turno] no se pudo imprimir:', err)
+    } finally {
+      onImpreso?.()
+    }
+  }
+
   useEffect(() => {
     if (!autoPrint) return
-    const t = setTimeout(imprimir, 150)
+    const t = setTimeout(imprimirYSeguir, 150)
     return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoPrint])

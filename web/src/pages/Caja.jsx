@@ -65,6 +65,7 @@ export default function Caja() {
   const [colaCuentas, setColaCuentas] = useState(null) // [...pendientes] mientras se cobran una a una
   const [totalCola, setTotalCola] = useState(0) // tamano original de la cola, para "2 de 5"
   const [factura, setFactura] = useState(null)
+  const [imprimirFactura, setImprimirFactura] = useState(false) // true = viene del boton Imprimir del detalle
   const [detalle, setDetalle] = useState(null)
   const [agregandoEgreso, setAgregandoEgreso] = useState(false)
   const [egresoTicket, setEgresoTicket] = useState(null)
@@ -89,18 +90,32 @@ export default function Caja() {
     load()
   }, [])
 
+  // Contador que fuerza a recargar los movimientos (tarjetas y tabla de la
+  // izquierda): antes solo se pedian al cambiar de periodo, asi que una venta
+  // nueva no aparecia ahi hasta recargar la pagina.
+  const [versionMovs, setVersionMovs] = useState(0)
+
   useEffect(() => {
     const socket = getSocket()
     const actualizarTurno = ({ shiftId } = {}) => {
+      setVersionMovs((v) => v + 1)
       if (shift?.id && shiftId && shiftId !== shift.id) return
       reload().catch(show)
+    }
+    // Si el equipo se suspendio o la pestaña estuvo en segundo plano, el
+    // socket pudo perder avisos sin reconectar todavia: al volver a la
+    // pestaña se pide el estado real en vez de confiar en lo que hay.
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') actualizarTurno()
     }
 
     socket.on('turno:actualizado', actualizarTurno)
     socket.on('connect', actualizarTurno)
+    document.addEventListener('visibilitychange', alVolver)
     return () => {
       socket.off('turno:actualizado', actualizarTurno)
       socket.off('connect', actualizarTurno)
+      document.removeEventListener('visibilitychange', alVolver)
     }
   }, [shift?.id, reload])
 
@@ -125,12 +140,20 @@ export default function Caja() {
   }, [shift])
 
   useEffect(() => {
-    setCargandoMovs(true)
+    // El "cargando" solo al cambiar de periodo: en un refresco por socket se
+    // deja lo que hay en pantalla hasta que llega lo nuevo, sin parpadeo.
+    if (versionMovs === 0) setCargandoMovs(true)
+    let vigente = true
     const query = periodo === 'custom' && rangoCustom ? `desde=${rangoCustom.desde}&hasta=${rangoCustom.hasta}` : `modo=${periodo}`
     api(`/shifts/movimientos?${query}`)
-      .then(setMovs)
-      .finally(() => setCargandoMovs(false))
-  }, [periodo, rangoCustom])
+      .then((r) => vigente && setMovs(r))
+      .catch(() => {})
+      .finally(() => vigente && setCargandoMovs(false))
+    return () => {
+      vigente = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [periodo, rangoCustom, versionMovs])
 
   async function load() {
     setHistory(await api('/shifts'))
@@ -170,13 +193,20 @@ export default function Caja() {
   async function cerrarTurno(counts, pin) {
     try {
       const cerrado = await api(`/shifts/${shift.id}/close`, { method: 'POST', body: { counts, pin } })
-      // Se espera antes de abrir la tirilla (que imprime sola, ver
-      // autoPrint) para que la seccion de preparados salga en esa primera
-      // impresion; si falla, la tirilla igual sale sin esa seccion.
-      const preparados = await api(`/shifts/${cerrado.id}/prepared-voids`).catch(() => null)
+      // Todo esto va de una, ANTES de cualquier otro await: el cierre avisa
+      // 'turno:actualizado' por socket y la recarga deja shift en null
+      // mientras se esperaba la consulta de preparados. Con el modal de
+      // confirmacion todavia montado (lee shift.baseCash), React reventaba y
+      // la pagina quedaba en blanco. closedResult tambien evita que se abra
+      // solo el modal de "Abrir caja" mientras tanto.
       setConfirmando(false)
       setShift(null)
       setClosedResult(cerrado)
+      setPreparadosCierre(undefined) // undefined = todavia cargando, la tirilla espera
+      // Se espera antes de mostrar la tirilla (que imprime sola, ver
+      // autoPrint) para que la seccion de preparados salga en esa primera
+      // impresion; si falla, la tirilla igual sale sin esa seccion.
+      const preparados = await api(`/shifts/${cerrado.id}/prepared-voids`).catch(() => null)
       setPreparadosCierre(preparados)
       // Un turno nuevo nunca hereda el codigo recordado del anterior: vuelve
       // a pedirse en la primera cuenta que se cierre del turno que sigue.
@@ -187,8 +217,18 @@ export default function Caja() {
   }
 
   // Del cuadre (conteo ciego) a la confirmacion (esperado vs. contado + PIN).
-  function continuarAConfirmar(counts) {
+  // Lo esperado que se muestra al confirmar se pide al servidor justo aqui,
+  // no se toma lo que ya habia en pantalla: entre abrir el cuadre y
+  // confirmar pudo entrar una venta o un egreso. (Igual el servidor lo
+  // recalcula al cerrar; esto es para que lo que ve el cajero sea lo mismo.)
+  async function continuarAConfirmar(counts) {
     setCountsDraft(counts)
+    try {
+      await reload()
+    } catch (err) {
+      show(err)
+      return
+    }
     setClosing(false)
     setConfirmando(true)
   }
@@ -635,7 +675,7 @@ export default function Caja() {
         </aside>
       </div>
 
-      {closedResult && (
+      {closedResult && preparadosCierre !== undefined && (
         <TirillaTurnoModal
           shift={closedResult}
           sales={closedResult.sales}
@@ -645,6 +685,7 @@ export default function Caja() {
           preparados={preparadosCierre}
           tenant={session?.tenant}
           autoPrint
+          onImpreso={cerrarVoucherYSeguir}
           onClose={cerrarVoucherYSeguir}
         />
       )}
@@ -691,7 +732,7 @@ export default function Caja() {
         />
       )}
 
-      {confirmando && (
+      {confirmando && shift && (
         <ConfirmarCierreModal
           counts={countsDraft}
           baseCash={shift.baseCash}
@@ -730,12 +771,26 @@ export default function Caja() {
           order={factura}
           splitCount={1}
           tenant={session?.tenant}
-          autoPrint={false}
-          onClose={() => setFactura(null)}
+          autoPrint={imprimirFactura}
+          abreCajon={false}
+          onClose={() => {
+            setFactura(null)
+            setImprimirFactura(false)
+          }}
         />
       )}
 
-      {detalle && <ConsumoDetalleModal order={detalle} onClose={() => setDetalle(null)} />}
+      {detalle && (
+        <ConsumoDetalleModal
+          order={detalle}
+          onClose={() => setDetalle(null)}
+          onImprimir={() => {
+            setImprimirFactura(true)
+            setFactura(detalle)
+            setDetalle(null)
+          }}
+        />
+      )}
 
       {egresoTicket && (
         <TicketEgresoModal
@@ -818,12 +873,31 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
           <span className="text-muted">Ventas del turno</span>
           <ValorTurno value={sales.totalVentas} className="font-semibold text-libre" />
         </div>
+        {/* Las ventas suman todos los medios, pero al cajon solo entra el
+            efectivo: sin este desglose, "Ventas" y "Efectivo en caja" no
+            cuadraban a simple vista y parecia un error de calculo. */}
+        <div className="pl-3 border-l border-edge space-y-1 text-xs">
+          {METHODS.filter((m) => (sales.byMethod[m.key] || 0) > 0).map((m) => (
+            <div key={m.key} className="flex items-center justify-between">
+              <span className="text-muted">{m.label}</span>
+              <span className="tabular-nums">{money(sales.byMethod[m.key])}</span>
+            </div>
+          ))}
+          {sales.fiado > 0 && (
+            <div className="flex items-center justify-between">
+              <span className="text-muted">Fiado</span>
+              <span className="tabular-nums">{money(sales.fiado)}</span>
+            </div>
+          )}
+        </div>
+        {/* Informativa: son lineas anuladas antes de cobrar, ya estan fuera
+            de las ventas. Restarlas otra vez descuadraria el cierre. */}
         <div className="flex items-center justify-between">
-          <span className="text-muted">Devoluciones</span>
-          <ValorTurno
-            value={sales.devoluciones}
-            className={`font-semibold ${sales.devoluciones > 0 ? 'text-ocupada' : ''}`}
-          />
+          <span className="text-muted">
+            Devoluciones
+            <span className="block text-xs">Anuladas antes de cobrar, no se restan</span>
+          </span>
+          <ValorTurno value={sales.devoluciones} className="font-semibold text-muted" />
         </div>
         <div className="flex items-center justify-between">
           <span className="text-muted">Egresos y retiros</span>
@@ -834,7 +908,7 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
         </div>
       </div>
       <div className="pt-4 border-t border-edge flex items-center justify-between">
-        <span className="text-sm font-semibold">Total en caja</span>
+        <span className="text-sm font-semibold">Efectivo en caja</span>
         <ValorTurno value={efectivoEsperado} className="text-2xl font-bold text-amberText" />
       </div>
       <button onClick={onPedirCierre} className="btn-primary w-full">
@@ -903,7 +977,13 @@ function DigitoRodante({ digit, direction }) {
     previousDigit.current = digit
     if (currentDigit === nextDigit) return
 
-    setPosition((currentPosition) => {
+    setPosition((rawPosition) => {
+      // La tira tiene 50 digitos y se recentra al terminar cada transicion.
+      // Si transitionend no llega (pestaña en segundo plano, varias
+      // actualizaciones seguidas), la posicion se salia de la tira y el
+      // numero quedaba en blanco o desactualizado: se recentra aqui.
+      const currentPosition =
+        rawPosition < 10 || rawPosition > 39 ? 20 + (((rawPosition % 10) + 10) % 10) : rawPosition
       const displayedDigit = currentPosition % 10
       const steps =
         direction >= 0

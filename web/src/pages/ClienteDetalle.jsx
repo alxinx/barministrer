@@ -19,6 +19,7 @@ export default function ClienteDetalle() {
   const [customer, setCustomer] = useState(undefined) // undefined = cargando, null = no existe
   const [editing, setEditing] = useState(false)
   const [factura, setFactura] = useState(null)
+  const [imprimirFactura, setImprimirFactura] = useState(false) // true = viene del boton Imprimir del detalle
   const [detalle, setDetalle] = useState(null)
   const [comprobante, setComprobante] = useState(null)
   const [error, setError] = useState('')
@@ -293,12 +294,26 @@ export default function ClienteDetalle() {
           order={factura}
           splitCount={1}
           tenant={session?.tenant}
-          autoPrint={false}
-          onClose={() => setFactura(null)}
+          autoPrint={imprimirFactura}
+          abreCajon={false}
+          onClose={() => {
+            setFactura(null)
+            setImprimirFactura(false)
+          }}
         />
       )}
 
-      {detalle && <ConsumoDetalleModal order={detalle} onClose={() => setDetalle(null)} />}
+      {detalle && (
+        <ConsumoDetalleModal
+          order={detalle}
+          onClose={() => setDetalle(null)}
+          onImprimir={() => {
+            setImprimirFactura(true)
+            setFactura(detalle)
+            setDetalle(null)
+          }}
+        />
+      )}
 
       {comprobante && (
         <ReciboAbonoModal

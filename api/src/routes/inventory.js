@@ -536,6 +536,9 @@ inventoryRoutes.post('/variants/:id/waste', soloAdminReal, async (req, res) => {
   ])
 
   avisarTenant(req.auth.tenantId, 'inventario:actualizado', {})
+  // La merma genera un egreso del turno: sin este aviso, Caja seguia
+  // mostrando el total viejo hasta recargar la pagina.
+  avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId: shift.id })
   res.status(201).json({
     movement,
     expense,
