@@ -8,6 +8,7 @@ import TicketEgresoModal from '../components/TicketEgresoModal'
 import TirillaTurnoModal from '../components/TirillaTurnoModal'
 import FacturasDelDia from '../components/FacturasDelDia'
 import { METHODS, METHOD_LABEL } from '../lib/paymentMethods'
+import { useRecargaEnVivo, AREAS_DINERO } from '../hooks/useRecargaEnVivo'
 
 export default function TurnoDetalle() {
   const { id } = useParams()
@@ -20,7 +21,7 @@ export default function TurnoDetalle() {
   const [mostrarTirilla, setMostrarTirilla] = useState(false)
   const [error, setError] = useState('')
 
-  useEffect(() => {
+  function cargar() {
     api(`/shifts/${id}`)
       .then(setShift)
       .catch((err) => {
@@ -33,7 +34,15 @@ export default function TurnoDetalle() {
         // Si falla, la tarjeta de preparados simplemente no aparece: no vale
         // la pena tapar el resto del turno (cuadre, ventas) por esto.
       })
+  }
+
+  useEffect(() => {
+    cargar()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
+
+  // Un turno abierto sigue moviendose; uno cerrado puede recibir ajustes.
+  useRecargaEnVivo(cargar, { areas: AREAS_DINERO })
 
   async function verFactura(orderId) {
     try {

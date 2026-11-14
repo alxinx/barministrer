@@ -3,6 +3,7 @@ import { prisma } from '../lib/prisma.js'
 import { requireRole } from '../middleware/auth.js'
 import { resolverCuentaPago } from '../lib/cuentaPago.js'
 import { avisarTenant } from '../lib/realtime.js'
+import { DIAS_MORA, INCLUDE_CARTERA, estadoCartera } from '../lib/cartera.js'
 
 export const customerRoutes = Router()
 const puedeGestionar = requireRole('ADMIN', 'CAJERO')
@@ -33,10 +34,43 @@ customerRoutes.get('/customers', puedeGestionar, async (req, res) => {
         ],
       }),
     },
-    include: { charges: true, payments: true },
+    include: INCLUDE_CARTERA,
     orderBy: { firstName: 'asc' },
   })
-  res.json(customers.map(conSaldo))
+  res.json(
+    customers.map(({ charges, payments, ...c }) => ({ ...c, payments, ...estadoCartera({ charges, payments }) }))
+  )
+})
+
+// Resumen de cobranza: las tarjetas de arriba en /clientes y el numerito
+// rojo de "Clientes" en el menu lateral (clientes con mas de DIAS_MORA dias
+// de mora). Va antes de /customers/:id para que Express no lo tome por un id.
+customerRoutes.get('/customers/cobranza', puedeGestionar, async (req, res) => {
+  const customers = await prisma.customer.findMany({
+    where: { tenantId: req.auth.tenantId },
+    select: { id: true, firstName: true, lastName: true, whatsapp: true, ...INCLUDE_CARTERA },
+    orderBy: { firstName: 'asc' },
+  })
+  let porRecaudar = 0
+  let deudores = 0
+  const enMora = []
+  for (const c of customers) {
+    const estado = estadoCartera(c)
+    if (estado.balance <= 0) continue
+    porRecaudar += estado.balance
+    deudores += 1
+    if (estado.enMora) {
+      enMora.push({
+        id: c.id,
+        firstName: c.firstName,
+        lastName: c.lastName,
+        whatsapp: c.whatsapp,
+        ...estado,
+      })
+    }
+  }
+  enMora.sort((a, b) => b.diasMora - a.diasMora)
+  res.json({ diasMora: DIAS_MORA, porRecaudar, deudores, enMora })
 })
 
 customerRoutes.get('/customers/:id', puedeGestionar, async (req, res) => {

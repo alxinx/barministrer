@@ -181,6 +181,7 @@ platformRoutes.get('/tenants/:id', requirePlatformAuth, async (req, res) => {
     moduloCajasBancos: tenant.moduloCajasBancos,
     moduloCompras: tenant.moduloCompras,
     permiteEliminarProductos: tenant.permiteEliminarProductos,
+    permiteEliminarRecetas: tenant.permiteEliminarRecetas,
     syncOfflineHabilitado: tenant.syncOfflineHabilitado,
     agentToken: agentTokenPublic(agentToken),
     userCount,
@@ -199,8 +200,16 @@ platformRoutes.patch('/tenants/:id', requirePlatformAuth, async (req, res) => {
   const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id } })
   if (!tenant) return res.status(404).json({ error: 'Bar no encontrado' })
 
-  const { name, rentalPlanId, active, moduloCajasBancos, moduloCompras, permiteEliminarProductos, syncOfflineHabilitado } =
-    req.body || {}
+  const {
+    name,
+    rentalPlanId,
+    active,
+    moduloCajasBancos,
+    moduloCompras,
+    permiteEliminarProductos,
+    permiteEliminarRecetas,
+    syncOfflineHabilitado,
+  } = req.body || {}
   const data = {}
 
   if (name !== undefined) {
@@ -220,6 +229,7 @@ platformRoutes.patch('/tenants/:id', requirePlatformAuth, async (req, res) => {
   if (moduloCajasBancos !== undefined) data.moduloCajasBancos = Boolean(moduloCajasBancos)
   if (moduloCompras !== undefined) data.moduloCompras = Boolean(moduloCompras)
   if (permiteEliminarProductos !== undefined) data.permiteEliminarProductos = Boolean(permiteEliminarProductos)
+  if (permiteEliminarRecetas !== undefined) data.permiteEliminarRecetas = Boolean(permiteEliminarRecetas)
   if (syncOfflineHabilitado !== undefined) data.syncOfflineHabilitado = Boolean(syncOfflineHabilitado)
 
   const updated = await prisma.tenant.update({ where: { id: tenant.id }, data, include: { rentalPlan: true } })
@@ -241,6 +251,7 @@ platformRoutes.patch('/tenants/:id', requirePlatformAuth, async (req, res) => {
     moduloCajasBancos: updated.moduloCajasBancos,
     moduloCompras: updated.moduloCompras,
     permiteEliminarProductos: updated.permiteEliminarProductos,
+    permiteEliminarRecetas: updated.permiteEliminarRecetas,
     syncOfflineHabilitado: updated.syncOfflineHabilitado,
   })
 })

@@ -4,6 +4,7 @@ import { Icon } from './Icons'
 import { useAuth } from '../context/AuthContext'
 import SimuladorImpresora from './SimuladorImpresora'
 import SyncBadge from './SyncBadge'
+import { useCobranza } from '../hooks/useCobranza'
 
 // Items sin `to`: todavia no tienen pantalla propia (ver CLAUDE.md / lo
 // acordado con Alejo nov-2026). Quedan visibles pero deshabilitados en vez de
@@ -44,7 +45,7 @@ const nav = [
       { label: 'Movimientos' },
     ],
   },
-  { to: '/clientes', label: 'Clientes', icon: Icon.users, roles: ['ADMIN', 'CAJERO'] },
+  { to: '/clientes', label: 'Clientes', icon: Icon.users, roles: ['ADMIN', 'CAJERO'], badge: 'clientesEnMora' },
 
   { to: '/reportes', label: 'Reportes', icon: Icon.chart, roles: ['ADMIN'] },
   { to: '/usuarios', label: 'Usuarios', icon: Icon.crown, roles: ['ADMIN'], permiso: 'cajeroGestionaUsuarios' },
@@ -77,6 +78,11 @@ export default function Shell({ children }) {
   const navigate = useNavigate()
   const location = useLocation()
   const role = session?.user.role
+
+  // Numerito rojo sobre "Clientes": cuantos tienen fiado con mas de 15 dias
+  // de mora. Solo para quien puede entrar a /clientes.
+  const { cobranza } = useCobranza(role === 'ADMIN' || role === 'CAJERO')
+  const badges = { clientesEnMora: cobranza?.enMora.length || 0 }
 
   // Encima de 900px el usuario puede retraer el menu manualmente (ver boton
   // mas abajo); por debajo siempre se retrae solo, sin importar esto.
@@ -161,7 +167,13 @@ export default function Shell({ children }) {
           </button>
         </div>
 
-        <NavListMovil role={role} tenant={session?.tenant} location={location} onNavigate={() => setMenuMovil(false)} />
+        <NavListMovil
+          role={role}
+          tenant={session?.tenant}
+          location={location}
+          badges={badges}
+          onNavigate={() => setMenuMovil(false)}
+        />
 
         <div className="p-3 border-t border-sidebarEdge flex items-center gap-3 shrink-0">
           <span className="rounded-full bg-sidebarRaised border border-sidebarEdge grid place-items-center font-bold shrink-0 w-9 h-9 text-sm">
@@ -271,7 +283,7 @@ export default function Shell({ children }) {
                     }`
                   }
                 >
-                  <item.icon />
+                  <IconoConBadge item={item} badges={badges} />
                   <span className={colapsado ? 'hidden' : 'hidden nav:inline'}>{item.label}</span>
                 </NavLink>
               )
@@ -437,7 +449,28 @@ function ChildLink({ c, onNavigate }) {
 // modo solo-iconos ni flyout -- en un panel que ya es flotante y a pantalla
 // completa de ancho no tiene sentido retraer nada. Reusa `nav`, `visible()`
 // y `ChildLink` tal cual; solo cambia como se renderiza el contenedor.
-function NavListMovil({ role, tenant, location, onNavigate }) {
+// Circulo rojo con un numero sobre el icono (ej. clientes en mora). Va sobre
+// el icono y no al lado del texto para que se vea tambien con el menu
+// retraido a solo iconos.
+function IconoConBadge({ item, badges }) {
+  const n = item.badge ? badges?.[item.badge] || 0 : 0
+  return (
+    <span className="relative inline-flex">
+      <item.icon />
+      {n > 0 && (
+        <span
+          className="absolute -top-2 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-ocupada text-white
+                     text-[10px] font-bold leading-[18px] text-center ring-2 ring-sidebar"
+          aria-label={`${n} con mora`}
+        >
+          {n > 99 ? '99+' : n}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function NavListMovil({ role, tenant, location, badges, onNavigate }) {
   return (
     <nav className="px-3 py-3 flex-1 space-y-1 overflow-y-auto">
       {nav
@@ -469,7 +502,7 @@ function NavListMovil({ role, tenant, location, onNavigate }) {
                 }`
               }
             >
-              <item.icon />
+              <IconoConBadge item={item} badges={badges} />
               <span>{item.label}</span>
             </NavLink>
           )

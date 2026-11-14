@@ -17,6 +17,7 @@ import { parseISOLocal, calcularRangoDias, isoLocal } from '../lib/fechas'
 import { prepararFactura } from '../lib/image'
 import { construirTicketRaster } from '../lib/ticketRaster'
 import { imprimirSilencioso } from '../lib/printer'
+import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
 export const ESTADO_LABEL = { BORRADOR: 'Borrador', RECIBIDA: 'Recibida', ANULADA: 'Anulada' }
 export const ESTADO_PAGO_LABEL = { PENDIENTE: 'Pendiente', PARCIAL: 'Pago parcial', PAGADA: 'Pagada' }
@@ -224,6 +225,12 @@ export default function Compras() {
     cargarListaCompra()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Compras/pagos y stock bajo (lista de compra): del servidor, no de lo ya
+  // cargado. El listado solo se recarga cuando cambian compras o
+  // proveedores, no con cada venta: recargarlo reinicia el scroll infinito.
+  useRecargaEnVivo(() => cargarListado(true), { areas: ['compras', 'proveedores'] })
+  useRecargaEnVivo(cargarListaCompra, { areas: AREAS_MERCANCIA })
 
   // Un clic sobre un insumo con stock bajo lo agrega/quita de la lista de
   // compras -- optimista (no espera el round-trip) para que el toggle se
@@ -1788,6 +1795,22 @@ function CompraForm({
     resetPin()
   }
 
+  // Si hay un proveedor nuevo a medio escribir, se crea antes de seguir para
+  // que la compra quede ligada a el. Devuelve false si fallo.
+  async function guardarProveedorPendiente() {
+    if (!agregandoProveedor) return true
+    setSaving(true)
+    try {
+      await guardarProveedorNuevo()
+      return true
+    } catch (errorProveedor) {
+      setError(errorProveedor.message)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function continuarAlPago() {
     const err = errorInfoGeneral() || errorItems()
     if (err) return notificarErrorValidacion(err)
@@ -1796,17 +1819,7 @@ function CompraForm({
       if (errorConfirmacion) return notificarErrorValidacion(errorConfirmacion)
     }
 
-    if (agregandoProveedor) {
-      setSaving(true)
-      try {
-        await guardarProveedorNuevo()
-      } catch (errorProveedor) {
-        setError(errorProveedor.message)
-        return
-      } finally {
-        setSaving(false)
-      }
-    }
+    if (!(await guardarProveedorPendiente())) return
 
     setError('')
     if (corrigiendoDesdeConfirmacion) {
@@ -1814,6 +1827,17 @@ function CompraForm({
       return
     }
     setPaso(2)
+  }
+
+  // Guardar borrador sin pasar por el paso de pago: un borrador no mueve
+  // stock ni plata, asi que no tiene por que exigir llenar medios de pago
+  // primero. Igual que continuarAlPago, si hay un proveedor nuevo a medio
+  // escribir se guarda antes, para que el borrador quede ligado a el.
+  async function guardarBorradorDesdeDatos() {
+    const err = errorInfoGeneral() || errorItems()
+    if (err) return notificarErrorValidacion(err)
+    if (!(await guardarProveedorPendiente())) return
+    abrirConfirmacion('guardar')
   }
 
   function validarAccionConfirmada(accion) {
@@ -2555,10 +2579,22 @@ function CompraForm({
               <button type="button" onClick={onCancel} className="btn-ghost">
                 Cancelar
               </button>
-              <button type="button" onClick={continuarAlPago} disabled={saving || subiendoFactura} className="btn-primary">
-                {corrigiendoDesdeConfirmacion ? 'Terminar correcciones' : 'Continuar al pago'}
-                {!corrigiendoDesdeConfirmacion && <Icon.chevronRight width={15} height={15} />}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                {!corrigiendoDesdeConfirmacion && (
+                  <button
+                    type="button"
+                    onClick={guardarBorradorDesdeDatos}
+                    disabled={saving || subiendoFactura}
+                    className="btn-ghost"
+                  >
+                    Guardar borrador
+                  </button>
+                )}
+                <button type="button" onClick={continuarAlPago} disabled={saving || subiendoFactura} className="btn-primary">
+                  {corrigiendoDesdeConfirmacion ? 'Terminar correcciones' : 'Continuar al pago'}
+                  {!corrigiendoDesdeConfirmacion && <Icon.chevronRight width={15} height={15} />}
+                </button>
+              </div>
             </>
           ) : corrigiendoDesdeConfirmacion ? (
             <>
@@ -2730,9 +2766,20 @@ function CompraForm({
               </div>
 
               {accionConfirmacion === 'guardar' && (
-                <p className="rounded-xl border border-edge bg-raised px-3 py-2 text-xs text-muted">
-                  Guardar como borrador no mueve inventario ni registra pagos. Los pagos solo se aplican al recibir la mercancía.
-                </p>
+                // Tokens amber/amberText (no colores fijos): cambian con el tema
+                // claro/oscuro y amberText ya esta calibrado para leerse como texto.
+                <div
+                  role="note"
+                  className="flex flex-col items-center gap-2 rounded-xl border border-amber/40 bg-amber/10 px-4 py-4 text-center"
+                >
+                  <span className="grid h-9 w-9 place-items-center rounded-full bg-amber/20 text-amberText">
+                    <Icon.clipboard width={18} height={18} />
+                  </span>
+                  <p className="text-sm font-semibold text-amberText">
+                    Guardar como borrador no mueve inventario ni registra pagos.
+                  </p>
+                  <p className="max-w-md text-xs text-muted">Los pagos solo se aplican al recibir la mercancía.</p>
+                </div>
               )}
 
               <div className="rounded-xl border border-edge bg-raised p-3 sm:p-4">

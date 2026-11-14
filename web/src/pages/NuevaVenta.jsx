@@ -17,6 +17,7 @@ import HistorialMesaModal from '../components/HistorialMesaModal'
 import ReciboModal from '../components/ReciboModal'
 import { Icon, zoneIcon } from '../components/Icons'
 import { unidadesDisponibles } from '../lib/recetas'
+import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
 const estados = [
   { key: 'AVAILABLE', label: 'Disponible', dot: 'bg-libre' },
@@ -33,7 +34,7 @@ export default function NuevaVenta() {
   const [order, setOrder] = useState(null) // cuenta abierta de la mesa, si hay
   const [products, setProducts] = useState([])
   const [search, setSearch] = useState('')
-  const { shift, setShift } = useShift() // compartido con Caja: un solo fetch por sesion
+  const { shift, setShift, reload: recargarTurno } = useShift() // compartido con Caja; ShiftContext lo mantiene fresco
   const [avisoVisto, setAvisoVisto] = useState(false)
   const [abriendoTurno, setAbriendoTurno] = useState(false)
   const [cerrando, setCerrando] = useState(false)
@@ -104,7 +105,15 @@ export default function NuevaVenta() {
       setActiveZone(z[0]?.id || null)
     })
     api('/products').then(setProducts)
+    // Al entrar se confirma con el servidor si el turno sigue abierto: pudo
+    // cerrarse desde otro equipo mientras se estaba en otra pantalla.
+    recargarTurno().catch(() => {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // El stock del catalogo ("Agotado") cambia con cada venta, devolucion,
+  // compra o merma, de este equipo o de otro: se vuelve a pedir al servidor.
+  useRecargaEnVivo(() => api('/products').then(setProducts), { areas: AREAS_MERCANCIA })
 
   // El numerito de "ocupadas" sobre cada zona es de todo el equipo, no solo
   // de quien lo mira: si otra persona abre o cierra una mesa desde su propio

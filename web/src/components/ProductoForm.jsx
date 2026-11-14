@@ -4,6 +4,7 @@ import { api, money } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { categoryTree, flattenCategories } from '../lib/categories'
 import { resizeProductImage } from '../lib/image'
+import AvisoFacturasVinculadas from './AvisoFacturasVinculadas'
 import { Icon } from './Icons'
 import MoneyInput from './MoneyInput'
 import PinField from './PinField'
@@ -90,6 +91,7 @@ export default function ProductoForm({
   const [saving, setSaving] = useState(false)
   const [confirmandoSuspender, setConfirmandoSuspender] = useState(false)
   const [confirmandoEliminar, setConfirmandoEliminar] = useState(false)
+  const [facturasCargadas, setFacturasCargadas] = useState(false)
   const permiteEliminar = Boolean(session?.tenant.permiteEliminarProductos)
   const {
     pin,
@@ -426,6 +428,7 @@ export default function ProductoForm({
                 ¿Eliminar "{product.name}"? Desaparece por completo de /productos, no solo de la venta. Esto no lo
                 puedes deshacer tú mismo: solo plataforma puede restaurarlo. Necesita el PIN del encargado.
               </p>
+              <AvisoFacturasVinculadas productId={product.id} onCargado={() => setFacturasCargadas(true)} />
               <PinField
                 pin={pin}
                 onChange={setPin}
@@ -440,6 +443,7 @@ export default function ProductoForm({
                   type="button"
                   onClick={() => {
                     setConfirmandoEliminar(false)
+                    setFacturasCargadas(false)
                     resetPin()
                     setError('')
                   }}
@@ -447,7 +451,12 @@ export default function ProductoForm({
                 >
                   Cancelar
                 </button>
-                <button type="button" onClick={eliminar} disabled={saving || !pinValido} className="btn-danger flex-1">
+                <button
+                  type="button"
+                  onClick={eliminar}
+                  disabled={saving || !pinValido || !facturasCargadas}
+                  className="btn-danger flex-1"
+                >
                   {saving ? 'Eliminando…' : 'Eliminar producto'}
                 </button>
               </div>

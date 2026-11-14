@@ -6,12 +6,16 @@ import { categoryTree, flattenCategories } from '../lib/categories'
 import { resizeProductImage } from '../lib/image'
 import { unidadesDisponibles } from '../lib/recetas'
 import { useAuth } from '../context/AuthContext'
+import AvisoFacturasVinculadas from '../components/AvisoFacturasVinculadas'
 import { Icon } from '../components/Icons'
 import PinField from '../components/PinField'
 import MoneyInput from '../components/MoneyInput'
 import CategoriaForm from '../components/CategoriaForm'
 import InsumoForm from '../components/InsumoForm'
 import { usePinVerificado } from '../hooks/usePinVerificado'
+import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
+
+const CLAVE_VISTA = 'licorplus:recetas:vista'
 
 // Cuanto cuesta 1 unidadInventario de un insumo: costoCompra es el costo de
 // 1 unidadCompra, factorConversion dice cuantas unidadInventario hay en esa
@@ -56,6 +60,26 @@ export default function Recetas() {
   const [categoriasInsumo, setCategoriasInsumo] = useState([])
   const [unidades, setUnidades] = useState([])
   const [search, setSearch] = useState('')
+  // Cuadros o lista: solo cuenta abajo de xl, donde la lista ocupa todo el
+  // ancho (el editor se abre como modal). Desde xl la lista es la columna
+  // angosta de la izquierda y siempre va en filas. Se recuerda por equipo,
+  // igual que en Productos.
+  const [vista, setVista] = useState(() => {
+    try {
+      return localStorage.getItem(CLAVE_VISTA) === 'grid' ? 'grid' : 'list'
+    } catch {
+      return 'list'
+    }
+  })
+
+  function cambiarVista(nuevaVista) {
+    setVista(nuevaVista)
+    try {
+      localStorage.setItem(CLAVE_VISTA, nuevaVista)
+    } catch {
+      // La vista sigue funcionando aunque el navegador no permita guardar preferencias.
+    }
+  }
   // ProductoForm (en /productos) manda aqui cuando el operador marca "es una
   // receta" en vez de un producto real: se captura UNA sola vez con el
   // inicializador perezoso (no en cada render) y el state de la navegacion se
@@ -74,6 +98,10 @@ export default function Recetas() {
   useEffect(() => {
     load()
   }, [])
+
+  // Stock y unidades disponibles cambian con ventas, compras y mermas de
+  // cualquier equipo: se vuelven a pedir al servidor (ver useRecargaEnVivo).
+  useRecargaEnVivo(load, { areas: AREAS_MERCANCIA })
 
   async function load() {
     const [p, c, i, ci, u] = await Promise.all([
@@ -149,42 +177,87 @@ export default function Recetas() {
           lado de la lista -- mismo patron que /compras. */}
       <div className="grid grid-cols-1 xl:grid-cols-[300px_1fr] xl:gap-5 items-start">
         <div className="card p-4 space-y-3">
-          <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">
-              <Icon.search />
-            </span>
-            <input
-              className="field pl-10"
-              placeholder="Buscar receta…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">
+                <Icon.search />
+              </span>
+              <input
+                className="field pl-10"
+                placeholder="Buscar receta…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div
+              className="xl:hidden flex items-center gap-0.5 border border-edge rounded-lg p-0.5 shrink-0"
+              role="group"
+              aria-label="Forma de ver las recetas"
+            >
+              {[
+                ['grid', 'Ver en cuadros', Icon.grid],
+                ['list', 'Ver en lista', Icon.list],
+              ].map(([valor, etiqueta, Ico]) => (
+                <button
+                  key={valor}
+                  type="button"
+                  onClick={() => cambiarVista(valor)}
+                  aria-label={etiqueta}
+                  aria-pressed={vista === valor}
+                  className={`w-9 h-9 rounded-md grid place-items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber ${
+                    vista === valor ? 'bg-amber text-night' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  <Ico width={16} height={16} />
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="space-y-1.5 max-h-[60vh] overflow-y-auto">
+          <div
+            className={`max-h-[60vh] overflow-y-auto ${
+              vista === 'grid'
+                ? 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 xl:block xl:space-y-1.5'
+                : 'space-y-1.5'
+            }`}
+          >
             {recetas.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => setSelectedId(p.id)}
-                className={`w-full flex items-center gap-2.5 text-left p-2.5 rounded-xl border transition-colors ${
+                className={`w-full flex text-left p-2.5 rounded-xl border transition-colors ${
+                  vista === 'grid' ? 'flex-col gap-2 xl:flex-row xl:items-center xl:gap-2.5' : 'items-center gap-2.5'
+                } ${
                   selectedId === p.id ? 'bg-amber/10 border-amber/40' : 'bg-raised border-edge hover:border-amber/30'
                 }`}
               >
-                <span className="w-10 h-10 rounded-lg overflow-hidden shrink-0 grid place-items-center bg-canvas border border-edge">
+                <span
+                  className={`w-10 h-10 rounded-lg overflow-hidden shrink-0 grid place-items-center bg-canvas border border-edge ${
+                    p.active ? '' : 'opacity-40 grayscale'
+                  }`}
+                >
                   {p.imageUrl ? (
                     <img src={p.imageUrl} alt="" className="w-full h-full object-cover" />
                   ) : (
                     <Icon.box width={16} height={16} className="text-muted" />
                   )}
                 </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium truncate">{p.name}</p>
-                  <p className="text-xs text-muted">{money(p.recipe?.price || 0)}</p>
+                <div className={`min-w-0 flex-1 ${p.active ? '' : 'opacity-50'}`}>
+                  <p className={`text-sm font-medium truncate ${p.active ? '' : 'line-through'}`}>{p.name}</p>
+                  <p className={`text-xs text-muted ${p.active ? '' : 'line-through'}`}>{money(p.recipe?.price || 0)}</p>
                 </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
+                <div
+                  className={`flex gap-1 shrink-0 ${
+                    vista === 'grid'
+                      ? 'flex-row-reverse items-center justify-between xl:flex-col xl:items-end xl:justify-start'
+                      : 'flex-col items-end'
+                  }`}
+                >
                   <span className={`w-2 h-2 rounded-full ${p.available ? 'bg-libre' : 'bg-muted'}`} />
-                  {(() => {
+                  {!p.active ? (
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-muted">Suspendido</span>
+                  ) : (() => {
                     const alcanza = unidadesDisponibles(p.recipe?.items)
                     if (alcanza === null) return null
                     return (
@@ -241,6 +314,10 @@ export default function Recetas() {
                   unidades={unidades}
                   onCreated={alGuardar}
                   onSaved={alGuardar}
+                  onEliminada={async () => {
+                    setSelectedId(undefined)
+                    await load()
+                  }}
                   onCategoriaCreada={categoriaCreada}
                   onInsumoCreado={onInsumoCreado}
                   onCategoriaInsumoCreada={onCategoriaInsumoCreada}
@@ -264,6 +341,7 @@ function RecetaEditor({
   unidades,
   onCreated,
   onSaved,
+  onEliminada,
   onCategoriaCreada,
   onInsumoCreado,
   onCategoriaInsumoCreada,
@@ -271,6 +349,9 @@ function RecetaEditor({
 }) {
   const { session } = useAuth()
   const esAdminReal = session?.user.role === 'ADMIN'
+  // Interruptor que solo prende plataforma (Tenant.permiteEliminarRecetas),
+  // aparte del de productos: sin el, solo se puede suspender.
+  const permiteEliminar = Boolean(session?.tenant.permiteEliminarRecetas)
   const esNueva = !product
   const [tab, setTab] = useState(1)
   const [indicadores, setIndicadores] = useState(null)
@@ -325,6 +406,8 @@ function RecetaEditor({
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [confirmandoSuspender, setConfirmandoSuspender] = useState(false)
+  const [confirmandoEliminar, setConfirmandoEliminar] = useState(false)
+  const [facturasCargadas, setFacturasCargadas] = useState(false)
   const [confirmandoGuardar, setConfirmandoGuardar] = useState(false)
   const [agregandoCategoria, setAgregandoCategoria] = useState(false)
   const {
@@ -488,6 +571,30 @@ function RecetaEditor({
       // para siempre despues de un suspender/reactivar exitoso.
       setSaving(false)
     }
+  }
+
+  // Eliminar nunca es un DELETE de verdad: es Product.deletedAt (ver DELETE
+  // /products/:id), asi que las facturas que ya la incluyen no se rompen.
+  // Solo plataforma puede restaurarla despues.
+  async function eliminar() {
+    if (!pinValido) return
+    setError('')
+    setSaving(true)
+    try {
+      await api(`/products/${product.id}`, { method: 'DELETE', body: { pin } })
+      resetPin()
+      await onEliminada()
+    } catch (err) {
+      setError(err.message)
+      setSaving(false)
+    }
+  }
+
+  function cancelarEliminar() {
+    setConfirmandoEliminar(false)
+    setFacturasCargadas(false)
+    resetPin()
+    setError('')
   }
 
   // Compartidas entre "Guardar"/"Crear receta" y los botones "Siguiente" de
@@ -812,7 +919,10 @@ function RecetaEditor({
                   </div>
                   <button
                     type="button"
-                    onClick={() => setConfirmandoSuspender(true)}
+                    onClick={() => {
+                      cancelarEliminar()
+                      setConfirmandoSuspender(true)
+                    }}
                     className={`btn-ghost shrink-0 ${product.active ? 'text-ocupada' : 'text-libre'}`}
                   >
                     {product.active ? 'Suspender' : 'Reactivar'}
@@ -848,6 +958,59 @@ function RecetaEditor({
                     </button>
                     <button type="button" onClick={suspender} disabled={!pinValido || saving} className="btn-danger flex-1">
                       {product.active ? 'Suspender' : 'Reactivar'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!esNueva && esAdminReal && permiteEliminar && !confirmandoEliminar && (
+                <div className="flex items-center justify-between bg-raised border border-edge rounded-xl p-3">
+                  <div>
+                    <p className="text-sm font-medium">Eliminar receta</p>
+                    <p className="text-xs text-muted">Desaparece del catálogo. Solo plataforma puede restaurarla.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmandoSuspender(false)
+                      resetPin()
+                      setConfirmandoEliminar(true)
+                    }}
+                    className="btn-ghost shrink-0 text-ocupada"
+                  >
+                    <Icon.trash width={16} height={16} />
+                    Eliminar
+                  </button>
+                </div>
+              )}
+
+              {confirmandoEliminar && (
+                <div className="space-y-3 bg-raised border border-edge rounded-xl p-3">
+                  <p className="text-xs text-muted">
+                    ¿Eliminar "{product.name}"? Desaparece por completo de recetas y de la venta. No lo puedes deshacer
+                    tú mismo: solo plataforma puede restaurarla. Necesita el PIN del encargado.
+                  </p>
+                  <AvisoFacturasVinculadas productId={product.id} tipo="receta" onCargado={() => setFacturasCargadas(true)} />
+                  <PinField
+                    pin={pin}
+                    onChange={setPin}
+                    verificando={verificandoPin}
+                    error={pinError}
+                    bloqueado={pinBloqueado}
+                    segundosRestantes={pinSegundosRestantes}
+                    autoFocus
+                  />
+                  <div className="flex gap-2">
+                    <button type="button" onClick={cancelarEliminar} className="btn-ghost flex-1">
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={eliminar}
+                      disabled={!pinValido || saving || !facturasCargadas}
+                      className="btn-danger flex-1"
+                    >
+                      {saving ? 'Eliminando…' : 'Eliminar receta'}
                     </button>
                   </div>
                 </div>

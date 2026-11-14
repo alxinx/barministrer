@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, money } from '../lib/api'
 import { getCategories } from '../lib/categoriesStore'
 import { useAuth } from '../context/AuthContext'
-import { getSocket } from '../lib/socket'
 import { Icon } from '../components/Icons'
 import ProductoForm from '../components/ProductoForm'
 import InsumoForm from '../components/InsumoForm'
 import PinField from '../components/PinField'
 import { NuevaCompraModal } from './Compras'
 import { usePinVerificado } from '../hooks/usePinVerificado'
+import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
 const CLAVE_VISTA = 'licorplus:inventarioVista'
 const FILAS_POR_PAGINA = 20
@@ -93,12 +93,7 @@ export default function AgregarInventario() {
     load()
   }, [load])
 
-  useEffect(() => {
-    const socket = getSocket()
-    const onInventarioActualizado = () => load()
-    socket.on('inventario:actualizado', onInventarioActualizado)
-    return () => socket.off('inventario:actualizado', onInventarioActualizado)
-  }, [load])
+  useRecargaEnVivo(load, { areas: AREAS_MERCANCIA })
 
   const inventario = useMemo(() => {
     const productos = products

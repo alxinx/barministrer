@@ -573,6 +573,23 @@ export default function TenantDetalle() {
               {tenant.permiteEliminarProductos ? 'Activado' : 'Desactivado'}
             </button>
           </div>
+          <div className="flex items-center justify-between py-2 border-t border-edge mt-2 pt-4">
+            <div>
+              <p className="text-sm font-medium">Eliminar recetas</p>
+              <p className="text-xs text-muted mt-0.5">
+                Deja que el ADMIN del bar elimine una receta del todo (no solo suspenderla). Antes de eliminar se le
+                avisa cuántas facturas la incluyen. Solo plataforma puede restaurarla después.
+              </p>
+            </div>
+            <button
+              type="button"
+              className={tenant.permiteEliminarRecetas ? 'btn-primary' : 'btn-ghost'}
+              onClick={() => toggleModulo('permiteEliminarRecetas')}
+              disabled={togglingModulo}
+            >
+              {tenant.permiteEliminarRecetas ? 'Activado' : 'Desactivado'}
+            </button>
+          </div>
         </div>
 
         <div className="card p-5 mt-8">

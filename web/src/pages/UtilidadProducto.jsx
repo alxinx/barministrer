@@ -16,6 +16,7 @@ import {
   FORMATO_PORCENTAJE,
   OCUPADA_ARGB,
 } from '../lib/excel'
+import { useRecargaEnVivo, AREAS_DINERO } from '../hooks/useRecargaEnVivo'
 
 const RANGOS = [7, 15, 30, 60, 90]
 
@@ -96,8 +97,13 @@ export default function UtilidadProducto() {
     return calcularRangoDias(days)
   }, [days, rangoCustom, modoAyer, fechaAyer])
 
+  const [versionDatos, setVersionDatos] = useState(0)
+  // El reporte se arma con ventas y pagos: si entra una venta mientras esta
+  // abierto, se vuelve a pedir al servidor (sin vaciar la pantalla).
+  useRecargaEnVivo(() => setVersionDatos((v) => v + 1), { areas: AREAS_DINERO })
+
   useEffect(() => {
-    setLoading(true)
+    if (versionDatos === 0) setLoading(true)
     const query = modoAyer
       ? 'modo=ayer'
       : rangoCustom
@@ -106,7 +112,8 @@ export default function UtilidadProducto() {
     api(`/reports/utilidad-producto?${query}`)
       .then(setData)
       .finally(() => setLoading(false))
-  }, [days, rangoCustom, modoAyer])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [days, rangoCustom, modoAyer, versionDatos])
 
   function elegirDias(r) {
     setModoAyer(false)

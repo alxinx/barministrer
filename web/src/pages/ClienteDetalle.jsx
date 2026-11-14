@@ -11,6 +11,7 @@ import ConsumoChart from '../components/ConsumoChart'
 import MoneyInput from '../components/MoneyInput'
 import { METHODS, METHOD_LABEL, conCuentasPago } from '../lib/paymentMethods'
 import { useCuentasPago } from '../hooks/useCuentasPago'
+import { useRecargaEnVivo } from '../hooks/useRecargaEnVivo'
 
 export default function ClienteDetalle() {
   const { id } = useParams()
@@ -27,6 +28,9 @@ export default function ClienteDetalle() {
   useEffect(() => {
     load()
   }, [id])
+
+  // Saldo y movimientos de fiado: siempre del servidor.
+  useRecargaEnVivo(load, { areas: ['customers', 'orders'] })
 
   async function load() {
     try {

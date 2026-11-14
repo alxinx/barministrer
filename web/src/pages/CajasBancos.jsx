@@ -18,6 +18,7 @@ import {
   descargarLibro,
   FORMATO_MONEDA,
 } from '../lib/excel'
+import { useRecargaEnVivo, AREAS_DINERO } from '../hooks/useRecargaEnVivo'
 
 const TIPO_LABEL = { CAJA: 'Caja', BANCO: 'Banco', BILLETERA: 'Billetera' }
 
@@ -88,6 +89,10 @@ export default function CajasBancos() {
     await cargarCuentas()
     await cargarDetalle(seleccionadaId)
   }
+
+  // Saldos y movimientos de cajas/bancos: se mueven con ventas, abonos,
+  // compras y traslados, de este equipo o de otro.
+  useRecargaEnVivo(recargarTodo, { areas: AREAS_DINERO })
 
   // Reimprime el documento al que el movimiento esta amarrado: si nacio de
   // cobrar una venta o un abono a fiado, esa factura/comprobante real; si es

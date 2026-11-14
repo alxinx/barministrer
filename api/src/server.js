@@ -20,6 +20,7 @@ import { platformAuthRoutes, platformRoutes } from './routes/platform.js'
 import { agentRoutes } from './routes/agent.js'
 import { requireAuth, requirePlatformAuth } from './middleware/auth.js'
 import { apiLimiter } from './middleware/rateLimit.js'
+import { avisoCambios } from './middleware/avisoCambios.js'
 import { initRealtime } from './lib/realtime.js'
 import { expirarPrePedidosVencidos } from './lib/prePedidos.js'
 
@@ -48,6 +49,8 @@ app.use(express.json({ limit: '2mb' }))
 app.get('/health', (_req, res) => res.json({ ok: true }))
 
 app.use('/api', apiLimiter)
+// Sin cache y aviso en vivo de cada escritura (ver middleware/avisoCambios.js).
+app.use('/api', avisoCambios)
 
 // Plataforma primero: /api/platform/* tiene que resolverse antes de que
 // cualquier app.use('/api', requireAuth, ...) de abajo lo intercepte (esos

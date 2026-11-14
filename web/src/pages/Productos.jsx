@@ -7,6 +7,7 @@ import { Icon } from '../components/Icons'
 import ProductoForm from '../components/ProductoForm'
 import CategoriaForm from '../components/CategoriaForm'
 import { unidadesDisponibles } from '../lib/recetas'
+import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
 const CLAVE_VISTA = 'licorplus:productosVista'
 
@@ -32,6 +33,10 @@ export default function Productos() {
   useEffect(() => {
     load()
   }, [])
+
+  // Stock y unidades disponibles cambian con ventas, compras y mermas de
+  // cualquier equipo: se vuelven a pedir al servidor (ver useRecargaEnVivo).
+  useRecargaEnVivo(load, { areas: AREAS_MERCANCIA })
 
   async function load() {
     const [p, c] = await Promise.all([api('/products'), getCategories(session?.tenant.id)])
@@ -256,7 +261,9 @@ export default function Productos() {
                     key={v ? v.id : p.id}
                     type="button"
                     onClick={() => setTarget(p)}
-                    className="card p-3 text-left flex flex-col gap-2.5 hover:border-amber/50 transition-colors"
+                    className={`card p-3 text-left flex flex-col gap-2.5 hover:border-amber/50 transition-colors ${
+                      p.active ? '' : 'opacity-50 grayscale'
+                    }`}
                   >
                     <div
                       className="aspect-square rounded-xl overflow-hidden grid place-items-center text-xl font-bold text-night shrink-0"
@@ -271,7 +278,7 @@ export default function Productos() {
 
                     <div className="min-w-0">
                       <p className="font-medium text-sm leading-snug flex items-center gap-1.5">
-                        <span className="truncate">{p.name}</span>
+                        <span className={`truncate ${p.active ? '' : 'line-through'}`}>{p.name}</span>
                         {p.kind === 'PREPARED' &&
                           (p.recipe?.items.some((i) => i.ml) ? (
                             <Icon.drop width={12} height={12} className="text-muted shrink-0" />
@@ -294,7 +301,7 @@ export default function Productos() {
                                 : 'text-ocupada border-ocupada/40 bg-ocupada/10'
                           }`}
                         >
-                          {!available ? (p.active ? 'Categoría apagada' : 'Desactivado') : quedan > 0 ? `Quedan ${quedan}` : 'Agotado'}
+                          {!available ? (p.active ? 'Categoría apagada' : 'Suspendido') : quedan > 0 ? `Quedan ${quedan}` : 'Agotado'}
                         </span>
                       ) : (
                         <span
@@ -302,7 +309,7 @@ export default function Productos() {
                             available ? 'text-libre border-libre/40 bg-libre/10' : 'text-muted border-edge bg-raised'
                           }`}
                         >
-                          {available ? 'Disponible' : p.active ? 'Categoría apagada' : 'Desactivado'}
+                          {available ? 'Disponible' : p.active ? 'Categoría apagada' : 'Suspendido'}
                         </span>
                       )}
                     </div>
@@ -338,16 +345,16 @@ export default function Productos() {
                             .join(' + ')
                       const estado = quedan !== null
                         ? !available
-                          ? { label: p.active ? 'Categoría apagada' : 'Desactivado', className: 'text-muted border-edge bg-raised' }
+                          ? { label: p.active ? 'Categoría apagada' : 'Suspendido', className: 'text-muted border-edge bg-raised' }
                           : quedan > 0
                             ? { label: `Quedan ${quedan}`, className: 'text-libre border-libre/40 bg-libre/10' }
                             : { label: 'Agotado', className: 'text-ocupada border-ocupada/40 bg-ocupada/10' }
                         : available
                           ? { label: 'Disponible', className: 'text-libre border-libre/40 bg-libre/10' }
-                          : { label: p.active ? 'Categoría apagada' : 'Desactivado', className: 'text-muted border-edge bg-raised' }
+                          : { label: p.active ? 'Categoría apagada' : 'Suspendido', className: 'text-muted border-edge bg-raised' }
 
                       return (
-                        <tr key={v ? v.id : p.id} className="border-t border-edge hover:bg-raised/50 transition-colors">
+                        <tr key={v ? v.id : p.id} className={`border-t border-edge hover:bg-raised/50 transition-colors ${p.active ? '' : 'opacity-50'}`}>
                           <td className="py-2.5 px-3">
                             <button
                               type="button"
@@ -362,7 +369,7 @@ export default function Productos() {
                                   p.name.slice(0, 2).toUpperCase()
                                 )}
                               </span>
-                              <span className="font-medium text-ink">{p.name}</span>
+                              <span className={`font-medium ${p.active ? 'text-ink' : 'text-muted line-through'}`}>{p.name}</span>
                             </button>
                           </td>
                           <td className="py-2.5 px-3 text-muted">{subtitle || '—'}</td>

@@ -21,6 +21,7 @@ import {
   PagoModal,
 } from './Compras'
 import { ProveedorForm, TIPO_ID_LABEL, CONDICION_LABEL } from './Proveedores'
+import { useRecargaEnVivo } from '../hooks/useRecargaEnVivo'
 
 const FILTROS_COMPRA = [
   { key: 'todas', label: 'Todas' },
@@ -76,6 +77,8 @@ export default function ProveedorDetalle() {
     cargar()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
+
+  useRecargaEnVivo(cargar, { areas: ['compras', 'proveedores'] })
 
   const conteos = useMemo(() => {
     const c = { todas: proveedor?.compras.length || 0, RECIBIDA: 0, BORRADOR: 0, ANULADA: 0, CON_SALDO: 0 }
@@ -577,6 +580,8 @@ function CompraVistaModal({ id, onClose, onPagado }) {
     cargar()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
+
+  useRecargaEnVivo(cargar, { areas: ['compras', 'proveedores'] })
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 overflow-y-auto" onClick={onClose}>

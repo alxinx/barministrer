@@ -70,6 +70,9 @@ async function resumenVentas(tenantId, shiftId) {
     }),
   ])
   const devoluciones = devueltos.reduce((s, i) => s + Number(i.price) * i.qty, 0)
+  // /caja muestra cuantas, no cuanto: el valor ya esta fuera de las ventas y
+  // verlo junto a las cifras del cuadre se leia como plata que se resta.
+  const devolucionesCantidad = devueltos.length
 
   const totalVentas = Object.values(byMethod).reduce((s, v) => s + v, 0) + fiado
   return {
@@ -79,6 +82,7 @@ async function resumenVentas(tenantId, shiftId) {
     tickets,
     cortesias,
     devoluciones,
+    devolucionesCantidad,
     abonos: { byMethod: abonosByMethod, total: totalAbonos },
   }
 }
@@ -88,7 +92,7 @@ function calcularVariacion(actual, anterior) {
   return ((actual - anterior) / anterior) * 100
 }
 
-// Movimientos de caja (ventas facturadas + devoluciones) entre dos fechas,
+// Movimientos de caja (ventas facturadas) entre dos fechas,
 // sin importar a que turno pertenezcan: esto es para que el dueño navegue
 // "que paso hoy/esta semana", no para el cuadre de un turno puntual (eso
 // sigue siendo por turno, con conteo ciego, en /shifts/:id/close).
@@ -118,14 +122,15 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
     turnos.map((s) => (s.status === 'OPEN' ? resumenVentas(tenantId, s.id) : Promise.resolve(s.sales)))
   )
 
-  // Las ventas/abonos salen del snapshot del turno (misma fuente que su
-  // cuadre); las devoluciones se recalculan mas abajo desde el detalle real
-  // que de todos modos hay que traer para la lista de movimientos.
+  // Las ventas/abonos/fiado salen del snapshot del turno (misma fuente que su
+  // cuadre).
   let efectivo = 0
   let tarjetaTransferencia = 0
+  let fiado = 0
   turnos.forEach((s, i) => {
     const sales = salesPorTurno[i]
     if (!sales) return
+    fiado += sales.fiado || 0
     efectivo += (sales.byMethod?.EFECTIVO || 0) + (sales.abonos?.byMethod?.EFECTIVO || 0)
     for (const m of ['NEQUI', 'TRANSFERENCIA', 'DATAFONO']) {
       tarjetaTransferencia += (sales.byMethod?.[m] || 0) + (sales.abonos?.byMethod?.[m] || 0)
@@ -135,67 +140,39 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
   const shiftIds = turnos.map((s) => s.id)
   if (shiftIds.length === 0) {
     return {
-      totales: { totalVentas: 0, efectivo: 0, tarjetaTransferencia: 0, devoluciones: 0 },
+      totales: { totalVentas: 0, efectivo: 0, tarjetaTransferencia: 0, fiado: 0, cuentasFiadas: 0 },
       movimientos: [],
       turnos: [],
     }
   }
 
-  // El detalle linea por linea si necesita las ordenes y devoluciones reales
-  // (para mostrar mesa, productos y hora): se traen por pertenecer a uno de
-  // estos turnos, no por su propio timestamp.
-  const [ordenes, devueltos] = await Promise.all([
-    prisma.order.findMany({
-      where: { tenantId, status: 'CLOSED', isCourtesy: false, shiftId: { in: shiftIds } },
-      select: {
-        id: true,
-        closedAt: true,
-        shiftId: true,
-        table: { select: { number: true } },
-        items: { where: { status: 'ACTIVE' }, select: { name: true, variantName: true, qty: true, price: true } },
-        payments: { select: { method: true } },
-      },
-      orderBy: { closedAt: 'desc' },
-    }),
-    prisma.orderItem.findMany({
-      where: { status: 'VOIDED', order: { tenantId, shiftId: { in: shiftIds } } },
-      select: {
-        id: true,
-        name: true,
-        variantName: true,
-        qty: true,
-        price: true,
-        voidedAt: true,
-        orderId: true,
-        order: { select: { shiftId: true, table: { select: { number: true } } } },
-      },
-      orderBy: { voidedAt: 'desc' },
-    }),
-  ])
-
-  let devoluciones = 0
-  const movimientosDevolucion = devueltos.map((i) => {
-    const monto = Number(i.price) * i.qty
-    devoluciones += monto
-    return {
-      id: `dev-${i.id}`,
-      orderId: i.orderId,
-      hora: i.voidedAt,
-      tipo: 'DEVOLUCION',
-      ...datosTurno(i.order.shiftId),
-      descripcion: `Mesa ${i.order.table.number}`,
-      detalle: `${i.qty} × ${i.name}${i.variantName ? ` · ${i.variantName}` : ''}`,
-      // Una devolucion pasa antes de cobrar: nunca tuvo un medio de pago
-      // propio, por eso no hay nada que mostrar aqui.
-      metodo: null,
-      monto: -monto,
-    }
+  // El detalle linea por linea si necesita las ordenes reales (para mostrar
+  // mesa, productos y hora): se traen por pertenecer a uno de estos turnos,
+  // no por su propio timestamp. Las devoluciones NO van aqui: son lineas
+  // anuladas antes de cobrar, no plata que entro ni salio -- se consultan en
+  // el resumen del turno (GET /shifts/:id/devoluciones).
+  const ordenes = await prisma.order.findMany({
+    where: { tenantId, status: 'CLOSED', isCourtesy: false, shiftId: { in: shiftIds } },
+    select: {
+      id: true,
+      closedAt: true,
+      shiftId: true,
+      table: { select: { number: true } },
+      items: { where: { status: 'ACTIVE' }, select: { name: true, variantName: true, qty: true, price: true } },
+      payments: { select: { method: true, amount: true } },
+    },
+    orderBy: { closedAt: 'desc' },
   })
 
   const movimientosVenta = ordenes.map((o) => {
     const metodos = [...new Set(o.payments.map((p) => METHOD_LABEL[p.method] || p.method))]
     const monto = o.items.reduce((s, i) => s + Number(i.price) * i.qty, 0)
     const detalle = o.items.map((i) => `${i.qty} × ${i.name}${i.variantName ? ` ${i.variantName}` : ''}`).join(', ')
+    // Una cuenta con algo fiado (toda o parte) no es plata que entro: /caja
+    // la marca aparte para que no se lea como venta ya cobrada.
+    const montoCredito = o.payments
+      .filter((p) => p.method === 'CREDITO')
+      .reduce((s, p) => s + Number(p.amount), 0)
     return {
       id: `venta-${o.id}`,
       orderId: o.id,
@@ -206,15 +183,15 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
       detalle: detalle || 'Sin productos',
       metodo: metodos.length ? metodos.join(' + ') : 'Crédito',
       monto,
+      montoCredito,
     }
   })
+  const cuentasFiadas = movimientosVenta.filter((m) => m.montoCredito > 0).length
 
-  const movimientos = [...movimientosVenta, ...movimientosDevolucion].sort(
-    (a, b) => new Date(b.hora) - new Date(a.hora)
-  )
+  const movimientos = movimientosVenta
 
   return {
-    totales: { totalVentas: efectivo + tarjetaTransferencia, efectivo, tarjetaTransferencia, devoluciones },
+    totales: { totalVentas: efectivo + tarjetaTransferencia, efectivo, tarjetaTransferencia, fiado, cuentasFiadas },
     movimientos,
     turnos: turnosConNumero.map((turno) => ({
       id: turno.id,
@@ -386,6 +363,46 @@ shiftRoutes.get('/shifts/:id', async (req, res) => {
 // legado de antes de Insumo) no entran: no descuentan nada real todavia
 // (ver nota de OpenContainer en CLAUDE.md), asi que no se quedaron "sin
 // recuperar".
+// Lo que se devolvio (anulo) en el turno, linea por linea: el resumen del
+// turno en /caja solo muestra cuantas fueron, y al tocar ese numero se ve
+// que producto, a que hora, en que mesa, quien y por que.
+shiftRoutes.get('/shifts/:id/devoluciones', cajero, async (req, res) => {
+  const shift = await prisma.shift.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId },
+    select: { id: true },
+  })
+  if (!shift) return res.status(404).json({ error: 'Turno no encontrado' })
+
+  const items = await prisma.orderItem.findMany({
+    where: { tenantId: req.auth.tenantId, status: 'VOIDED', order: { shiftId: shift.id } },
+    select: {
+      id: true,
+      name: true,
+      variantName: true,
+      qty: true,
+      price: true,
+      voidedAt: true,
+      voidReason: true,
+      voidedBy: { select: { name: true } },
+      order: { select: { table: { select: { number: true } } } },
+    },
+    orderBy: [{ voidedAt: 'desc' }, { id: 'desc' }],
+  })
+
+  res.json(
+    items.map((i) => ({
+      id: i.id,
+      nombre: `${i.name}${i.variantName ? ` · ${i.variantName}` : ''}`,
+      cantidad: i.qty,
+      valor: Number(i.price) * i.qty,
+      hora: i.voidedAt,
+      motivo: i.voidReason || null,
+      autorizo: i.voidedBy?.name || null,
+      mesa: i.order.table?.number ?? null,
+    }))
+  )
+})
+
 shiftRoutes.get('/shifts/:id/prepared-voids', cajero, async (req, res) => {
   const shift = await prisma.shift.findFirst({
     where: { id: req.params.id, tenantId: req.auth.tenantId },

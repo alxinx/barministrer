@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, money } from '../lib/api'
 import { Icon } from '../components/Icons'
 import InsumoForm from '../components/InsumoForm'
+import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
 const CLAVE_VISTA = 'licorplus:insumosVista'
 
@@ -24,6 +25,10 @@ export default function Insumos() {
   useEffect(() => {
     load()
   }, [])
+
+  // Stock y unidades disponibles cambian con ventas, compras y mermas de
+  // cualquier equipo: se vuelven a pedir al servidor (ver useRecargaEnVivo).
+  useRecargaEnVivo(load, { areas: AREAS_MERCANCIA })
 
   async function load() {
     const [i, c, p, u] = await Promise.all([

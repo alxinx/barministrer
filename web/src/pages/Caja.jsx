@@ -18,7 +18,7 @@ import RangoFechas from '../components/RangoFechas'
 import TirillaTurnoModal from '../components/TirillaTurnoModal'
 import { parseISOLocal } from '../lib/fechas'
 import { METHODS, esperadoPorMetodo } from '../lib/paymentMethods'
-import { getSocket } from '../lib/socket'
+import { useRecargaEnVivo, AREAS_DINERO } from '../hooks/useRecargaEnVivo'
 
 const PERIODOS = [
   { key: 'hoy', label: 'Hoy' },
@@ -95,29 +95,15 @@ export default function Caja() {
   // nueva no aparecia ahi hasta recargar la pagina.
   const [versionMovs, setVersionMovs] = useState(0)
 
+  // El resumen del turno (shift) lo mantiene fresco ShiftContext por su
+  // cuenta; aqui solo se pide de nuevo al entrar a /caja (pudo cambiar
+  // mientras se estaba en otra pantalla, p. ej. una devolucion desde Nueva
+  // venta) y se recargan los movimientos con cada aviso del servidor.
   useEffect(() => {
-    const socket = getSocket()
-    const actualizarTurno = ({ shiftId } = {}) => {
-      setVersionMovs((v) => v + 1)
-      if (shift?.id && shiftId && shiftId !== shift.id) return
-      reload().catch(show)
-    }
-    // Si el equipo se suspendio o la pestaña estuvo en segundo plano, el
-    // socket pudo perder avisos sin reconectar todavia: al volver a la
-    // pestaña se pide el estado real en vez de confiar en lo que hay.
-    const alVolver = () => {
-      if (document.visibilityState === 'visible') actualizarTurno()
-    }
-
-    socket.on('turno:actualizado', actualizarTurno)
-    socket.on('connect', actualizarTurno)
-    document.addEventListener('visibilitychange', alVolver)
-    return () => {
-      socket.off('turno:actualizado', actualizarTurno)
-      socket.off('connect', actualizarTurno)
-      document.removeEventListener('visibilitychange', alVolver)
-    }
-  }, [shift?.id, reload])
+    reload().catch(show)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useRecargaEnVivo(() => setVersionMovs((v) => v + 1), { areas: AREAS_DINERO, eventos: ['turno:actualizado'] })
 
   // Sin turno abierto no hay nada que vender, asi que el modal de apertura
   // se muestra solo: aparece al cargar la pagina si nunca se abrio ninguno.
@@ -311,7 +297,8 @@ export default function Caja() {
     const term = busqueda.trim().toLowerCase()
     return movs.movimientos.filter((m) => {
       if (turnosSeleccionados && !turnosSeleccionados.includes(m.turnoId)) return false
-      if (filtroTipo !== 'TODOS' && m.tipo !== filtroTipo) return false
+      if (filtroTipo === 'CREDITO' && !(m.montoCredito > 0)) return false
+      if (filtroTipo === 'VENTA' && m.montoCredito > 0) return false
       if (!term) return true
       return m.descripcion.toLowerCase().includes(term) || m.detalle.toLowerCase().includes(term)
     })
@@ -411,12 +398,18 @@ export default function Caja() {
               value={movs?.totales.tarjetaTransferencia || 0}
               sub={<span>{porcentaje(movs?.totales.tarjetaTransferencia, movs?.totales.totalVentas)}% del total</span>}
             />
+            {/* Fiado: vendido pero todavia no cobrado. No entra en "Total
+                ventas" (que es plata recibida), por eso va en su propia tarjeta. */}
             <TarjetaCaja
-              icon={Icon.undo}
-              label="Devoluciones"
-              value={movs?.totales.devoluciones || 0}
-              tono="ocupada"
-              sub={<span>{porcentaje(movs?.totales.devoluciones, movs?.totales.totalVentas)}% del total</span>}
+              icon={Icon.clock}
+              label="En crédito (fiado)"
+              value={movs?.totales.fiado || 0}
+              tono="reservada"
+              sub={
+                <span>
+                  {movs?.totales.cuentasFiadas || 0} {movs?.totales.cuentasFiadas === 1 ? 'cuenta' : 'cuentas'} por cobrar
+                </span>
+              }
             />
           </div>
 
@@ -450,7 +443,7 @@ export default function Caja() {
                   >
                     <option value="TODOS">Todos</option>
                     <option value="VENTA">Ventas</option>
-                    <option value="DEVOLUCION">Devoluciones</option>
+                    <option value="CREDITO">En crédito</option>
                   </select>
                 </div>
                 {(movs?.turnos?.length || 0) > 1 && (
@@ -559,16 +552,7 @@ export default function Caja() {
                         </td>
                       )}
                       <td className="px-4 py-3">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-pill border ${
-                            m.tipo === 'VENTA'
-                              ? 'text-libre border-libre/40 bg-libre/10'
-                              : 'text-ocupada border-ocupada/40 bg-ocupada/10'
-                          }`}
-                        >
-                          {m.tipo === 'VENTA' ? <Icon.cash width={11} height={11} /> : <Icon.undo width={11} height={11} />}
-                          {m.tipo === 'VENTA' ? 'Venta' : 'Devolución'}
-                        </span>
+                        <TipoMovimiento m={m} />
                       </td>
                       <td className="px-4 py-3 font-medium whitespace-nowrap">{m.descripcion}</td>
                       <td className="px-4 py-3 text-muted max-w-xs truncate" title={m.detalle}>
@@ -811,8 +795,29 @@ function porcentaje(valor, total) {
 
 const TONOS_CAJA = {
   amber: 'bg-amber/10 border-amber/40 text-amberText',
+  reservada: 'bg-reservada/10 border-reservada/40 text-reservada',
   ocupada: 'bg-ocupada/10 border-ocupada/40 text-ocupada',
   default: 'bg-raised border-edge text-muted',
+}
+
+// Venta con algo fiado (toda o parte) va en naranja (token `reservada`, el
+// mismo de "por resolver" en el plano): esa plata no entro al cajon.
+function TipoMovimiento({ m }) {
+  const enCredito = m.montoCredito > 0
+  const parcial = enCredito && m.montoCredito < m.monto
+  const Ico = enCredito ? Icon.clock : Icon.cash
+  return (
+    <span
+      title={parcial ? `Fiado ${money(m.montoCredito)} de ${money(m.monto)}` : undefined}
+      className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-pill border whitespace-nowrap ${
+        enCredito ? 'text-reservada border-reservada/40 bg-reservada/10' : 'text-libre border-libre/40 bg-libre/10'
+      }`}
+    >
+      <Ico width={11} height={11} />
+      {enCredito ? 'En crédito' : 'Venta'}
+      {parcial && <span className="font-medium opacity-80">· parcial</span>}
+    </span>
+  )
 }
 
 function TarjetaCaja({ icon: Ico, label, value, tono = 'default', sub }) {
@@ -858,6 +863,8 @@ function TurnoActualCard({ shift, onPedirCierre }) {
 }
 
 function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedirCierre }) {
+  const [viendoDevoluciones, setViendoDevoluciones] = useState(false)
+  const cantidadDevoluciones = sales.devolucionesCantidad || 0
   return (
     <section className="card p-5 space-y-4">
       <h2 className="font-semibold flex items-center gap-2">
@@ -892,12 +899,26 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
         </div>
         {/* Informativa: son lineas anuladas antes de cobrar, ya estan fuera
             de las ventas. Restarlas otra vez descuadraria el cierre. */}
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
           <span className="text-muted">
             Devoluciones
             <span className="block text-xs">Anuladas antes de cobrar, no se restan</span>
           </span>
-          <ValorTurno value={sales.devoluciones} className="font-semibold text-muted" />
+          {cantidadDevoluciones > 0 ? (
+            <button
+              type="button"
+              onClick={() => setViendoDevoluciones(true)}
+              className="inline-flex items-center gap-1 rounded-pill border border-edge bg-raised px-2.5 py-1 font-semibold
+                         hover:border-amber/50 hover:text-amberText transition-colors
+                         focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber"
+              aria-label={`Ver las ${cantidadDevoluciones} devoluciones del turno`}
+            >
+              {cantidadDevoluciones}
+              <Icon.eye width={14} height={14} />
+            </button>
+          ) : (
+            <span className="font-semibold text-muted">0</span>
+          )}
         </div>
         <div className="flex items-center justify-between">
           <span className="text-muted">Egresos y retiros</span>
@@ -915,7 +936,87 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
         <Icon.cash width={16} height={16} />
         Cerrar turno
       </button>
+      {viendoDevoluciones && (
+        <DevolucionesTurnoModal shiftId={shift.id} onClose={() => setViendoDevoluciones(false)} />
+      )}
     </section>
+  )
+}
+
+function DevolucionesTurnoModal({ shiftId, onClose }) {
+  const [items, setItems] = useState(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let vigente = true
+    api(`/shifts/${shiftId}/devoluciones`)
+      .then((data) => vigente && setItems(data))
+      .catch((err) => vigente && setError(err.message))
+    return () => {
+      vigente = false
+    }
+  }, [shiftId])
+
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose} role="presentation">
+      <section
+        onClick={(e) => e.stopPropagation()}
+        className="card w-full max-w-lg max-h-[85dvh] flex flex-col overflow-hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="devoluciones-turno-titulo"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-edge px-5 py-4 shrink-0">
+          <div>
+            <h2 id="devoluciones-turno-titulo" className="text-lg font-bold">
+              Devoluciones del turno
+            </h2>
+            <p className="text-xs text-muted mt-0.5">Anuladas antes de cobrar: no se restan de la caja.</p>
+          </div>
+          <button type="button" onClick={onClose} className="btn-ghost h-9 w-9 shrink-0 p-0" aria-label="Cerrar">
+            <Icon.x width={16} height={16} />
+          </button>
+        </header>
+
+        <div className="flex-1 overflow-y-auto px-5 py-3">
+          {error && <p className="text-sm text-ocupada py-4">{error}</p>}
+          {!error && items === null && <p className="text-sm text-muted py-4">Cargando devoluciones…</p>}
+          {items?.length === 0 && <p className="text-sm text-muted py-4">No hay devoluciones en este turno.</p>}
+          <ul className="divide-y divide-edge">
+            {items?.map((d) => (
+              <li key={d.id} className="py-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">
+                    {d.cantidad} × {d.nombre}
+                  </p>
+                  <p className="text-xs text-muted mt-0.5">
+                    {formatHora(d.hora)}
+                    {d.mesa != null && ` · Mesa ${d.mesa}`}
+                    {d.autorizo && ` · ${d.autorizo}`}
+                  </p>
+                  <p className={`text-xs mt-1 ${d.motivo ? '' : 'text-muted italic'}`}>
+                    {d.motivo ? `Motivo: ${d.motivo}` : 'Sin motivo registrado'}
+                  </p>
+                </div>
+                <span className="text-sm text-muted tabular-nums whitespace-nowrap">{money(d.valor)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <footer className="border-t border-edge px-5 py-3 shrink-0 flex justify-end">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cerrar
+          </button>
+        </footer>
+      </section>
+    </div>
   )
 }
 

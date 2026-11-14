@@ -589,6 +589,25 @@ catalogRoutes.patch('/products/:id/suspend', soloAdminReal, async (req, res) => 
   res.json({ ...product, ...(product.kind === 'PREPARED' && { costoReceta: costoDeReceta(product.recipe?.items) }) })
 })
 
+// Cuantas facturas (cuentas ya cobradas) tienen al menos una linea de este
+// producto. Se pregunta ANTES de eliminar, para que quien elimina sepa el
+// alcance. Ojo: eliminar es borrado suave (deletedAt) y cada linea de factura
+// guarda su propio nombre y precio congelados, asi que esas facturas se
+// siguen viendo e imprimiendo igual -- lo que cambia es que el producto ya
+// no existe en el catalogo para relacionarlas.
+catalogRoutes.get('/products/:id/facturas-vinculadas', soloAdminReal, async (req, res) => {
+  const existing = await prisma.product.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
+    select: { id: true },
+  })
+  if (!existing) return res.status(404).json({ error: 'Producto no encontrado' })
+
+  const facturas = await prisma.order.count({
+    where: { tenantId: req.auth.tenantId, status: 'CLOSED', items: { some: { productId: existing.id, status: 'ACTIVE' } } },
+  })
+  res.json({ facturas })
+})
+
 // Eliminar es mas drastico que suspender: desaparece del todo de /productos,
 // no solo de la venta (ver deletedAt en schema.prisma) -- por eso exige
 // ademas que la plataforma le haya prendido permiteEliminarProductos a este
@@ -596,22 +615,29 @@ catalogRoutes.patch('/products/:id/suspend', soloAdminReal, async (req, res) => 
 // DELETE de verdad (ver comentario en el modelo); solo plataforma puede
 // restaurarlo despues (POST /tenants/:id/productos-eliminados/:productId/restaurar
 // en platform.js).
+//
+// Recetas (PREPARED) y productos sellados tienen interruptores separados
+// (permiteEliminarRecetas / permiteEliminarProductos): plataforma puede
+// habilitar uno sin el otro.
 catalogRoutes.delete('/products/:id', soloAdminReal, async (req, res) => {
   const { pin } = req.body || {}
   if (!pin?.toString().trim()) return res.status(400).json({ error: 'Escribe el PIN' })
-
-  const tenant = await prisma.tenant.findUnique({
-    where: { id: req.auth.tenantId },
-    select: { permiteEliminarProductos: true },
-  })
-  if (!tenant?.permiteEliminarProductos) {
-    return res.status(403).json({ error: 'Este bar no tiene habilitado eliminar productos. Solo puedes suspenderlo.' })
-  }
 
   const existing = await prisma.product.findFirst({
     where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
   })
   if (!existing) return res.status(404).json({ error: 'Producto no encontrado' })
+
+  const esReceta = existing.kind === 'PREPARED'
+  const tenant = await prisma.tenant.findUnique({
+    where: { id: req.auth.tenantId },
+    select: { permiteEliminarProductos: true, permiteEliminarRecetas: true },
+  })
+  if (esReceta ? !tenant?.permiteEliminarRecetas : !tenant?.permiteEliminarProductos) {
+    return res.status(403).json({
+      error: `Este bar no tiene habilitado eliminar ${esReceta ? 'recetas' : 'productos'}. Solo puedes suspenderlo.`,
+    })
+  }
 
   if (await pinLimitExcedido(req, res)) return
   const encargado = await verificarPin(req.auth.tenantId, pin)
