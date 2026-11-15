@@ -201,6 +201,23 @@
     box-shadow: 0 1px 3px rgb(15 23 42 / 0.08);
   }
 
+  /* Scroll del menu lateral con los colores del sidebar: el general (bg-edge)
+     es del fondo de la app y en el sidebar se ve como una raya ajena. */
+  .scroll-sidebar {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--color-sidebar-edge)) transparent;
+  }
+  .scroll-sidebar::-webkit-scrollbar {
+    width: 6px;
+  }
+  .scroll-sidebar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-sidebar::-webkit-scrollbar-thumb {
+    background: rgb(var(--color-sidebar-edge));
+    border-radius: 9999px;
+  }
+
   .card {
     @apply bg-surface border border-edge rounded-2xl;
   }

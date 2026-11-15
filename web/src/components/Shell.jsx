@@ -251,7 +251,10 @@ export default function Shell({ children }) {
           </div>
         </div>
 
-        <nav className="px-3 flex-1 space-y-1">
+        {/* Con muchos items (o pantalla bajita) el menu scrollea por dentro:
+            sin esto se desbordaba del aside y el fondo/borde del sidebar se
+            cortaban a la altura de la ventana, dejando una linea suelta. */}
+        <nav className="px-3 flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-1 scroll-sidebar">
           {nav
             .filter((item) => visible(item, role, session?.tenant))
             .map((item) =>
@@ -472,7 +475,7 @@ function IconoConBadge({ item, badges }) {
 
 function NavListMovil({ role, tenant, location, badges, onNavigate }) {
   return (
-    <nav className="px-3 py-3 flex-1 space-y-1 overflow-y-auto">
+    <nav className="px-3 py-3 flex-1 min-h-0 space-y-1 overflow-y-auto scroll-sidebar">
       {nav
         .filter((item) => visible(item, role, tenant))
         .map((item) =>
