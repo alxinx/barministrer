@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs'
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
 import { requireRole } from '../middleware/auth.js'
@@ -14,8 +15,14 @@ function saldo(customer) {
   return cargos - pagos
 }
 
+// El PIN del cliente (hash e intentos) nunca sale del servidor: el frontend
+// solo necesita saber si tiene uno.
+export function sinSecretos({ pinHash, pinIntentos, pinBloqueadoHasta, ...c }) {
+  return { ...c, tienePin: Boolean(pinHash) }
+}
+
 function conSaldo(customer) {
-  return { ...customer, balance: saldo(customer) }
+  return { ...sinSecretos(customer), balance: saldo(customer) }
 }
 
 // --- Listado y detalle ------------------------------------------------------
@@ -38,7 +45,7 @@ customerRoutes.get('/customers', puedeGestionar, async (req, res) => {
     orderBy: { firstName: 'asc' },
   })
   res.json(
-    customers.map(({ charges, payments, ...c }) => ({ ...c, payments, ...estadoCartera({ charges, payments }) }))
+    customers.map(({ charges, payments, ...c }) => ({ ...sinSecretos(c), payments, ...estadoCartera({ charges, payments }) }))
   )
 })
 
@@ -244,4 +251,19 @@ customerRoutes.post('/customers/:id/payments', puedeGestionar, async (req, res) 
   })
   avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId: shift.id })
   res.status(201).json(payment)
+})
+
+// --- PIN del cliente (fiado de una parte en una cuenta dividida) --------------
+// Lo escribe el propio cliente en la pantalla de caja. 4 digitos, guardado con
+// bcrypt. Asignarlo o cambiarlo desbloquea el PIN si estaba bloqueado.
+customerRoutes.put('/customers/:id/pin', puedeGestionar, async (req, res) => {
+  const pin = String(req.body?.pin ?? '')
+  if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'El PIN del cliente son 4 dígitos' })
+  const customer = await prisma.customer.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } })
+  if (!customer) return res.status(404).json({ error: 'Cliente no encontrado' })
+  await prisma.customer.update({
+    where: { id: customer.id },
+    data: { pinHash: await bcrypt.hash(pin, 10), pinIntentos: 0, pinBloqueadoHasta: null },
+  })
+  res.json({ ok: true, tienePin: true })
 })

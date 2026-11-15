@@ -180,6 +180,7 @@ platformRoutes.get('/tenants/:id', requirePlatformAuth, async (req, res) => {
     rentalPlan: tenant.rentalPlan,
     moduloCajasBancos: tenant.moduloCajasBancos,
     moduloCompras: tenant.moduloCompras,
+    moduloDivisionCuenta: tenant.moduloDivisionCuenta,
     permiteEliminarProductos: tenant.permiteEliminarProductos,
     permiteEliminarRecetas: tenant.permiteEliminarRecetas,
     syncOfflineHabilitado: tenant.syncOfflineHabilitado,
@@ -206,6 +207,7 @@ platformRoutes.patch('/tenants/:id', requirePlatformAuth, async (req, res) => {
     active,
     moduloCajasBancos,
     moduloCompras,
+    moduloDivisionCuenta,
     permiteEliminarProductos,
     permiteEliminarRecetas,
     syncOfflineHabilitado,
@@ -228,6 +230,7 @@ platformRoutes.patch('/tenants/:id', requirePlatformAuth, async (req, res) => {
   // bar (ver Tenant.moduloCajasBancos en schema.prisma).
   if (moduloCajasBancos !== undefined) data.moduloCajasBancos = Boolean(moduloCajasBancos)
   if (moduloCompras !== undefined) data.moduloCompras = Boolean(moduloCompras)
+  if (moduloDivisionCuenta !== undefined) data.moduloDivisionCuenta = Boolean(moduloDivisionCuenta)
   if (permiteEliminarProductos !== undefined) data.permiteEliminarProductos = Boolean(permiteEliminarProductos)
   if (permiteEliminarRecetas !== undefined) data.permiteEliminarRecetas = Boolean(permiteEliminarRecetas)
   if (syncOfflineHabilitado !== undefined) data.syncOfflineHabilitado = Boolean(syncOfflineHabilitado)
@@ -250,6 +253,7 @@ platformRoutes.patch('/tenants/:id', requirePlatformAuth, async (req, res) => {
     rentalPlan: updated.rentalPlan,
     moduloCajasBancos: updated.moduloCajasBancos,
     moduloCompras: updated.moduloCompras,
+    moduloDivisionCuenta: updated.moduloDivisionCuenta,
     permiteEliminarProductos: updated.permiteEliminarProductos,
     permiteEliminarRecetas: updated.permiteEliminarRecetas,
     syncOfflineHabilitado: updated.syncOfflineHabilitado,

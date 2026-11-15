@@ -11,6 +11,7 @@ import ModuloNoDisponible from './components/ModuloNoDisponible'
 // Distribucion (ademas, su rol ni siquiera entra ahi). En una conexion mala
 // desde el celular, los KB que no se piden importan mas que los que si.
 const Login = lazy(() => import('./pages/Login'))
+const SplitPublico = lazy(() => import('./pages/SplitPublico'))
 const NuevaVenta = lazy(() => import('./pages/NuevaVenta'))
 const Distribucion = lazy(() => import('./pages/Distribucion'))
 const Productos = lazy(() => import('./pages/Productos'))
@@ -117,6 +118,9 @@ export default function App() {
           <Suspense fallback={<Cargando />}>
             <Routes>
               <Route path="/entrar" element={<Login />} />
+              {/* Vista publica del QR de division de cuenta: sin login ni Shell.
+                  El acceso lo decide el servidor con el token del enlace. */}
+              <Route path="/split/:token" element={<SplitPublico />} />
               <Route element={<AppLayout />}>
                 <Route path="/venta" element={<Protegida><NuevaVenta /></Protegida>} />
                 <Route

@@ -204,7 +204,11 @@ agentRoutes.get('/sync', agentAuth, async (req, res) => {
       prisma.zone.findMany({ where: { tenantId } }),
       prisma.barTable.findMany({ where: { tenantId } }),
       prisma.layoutElement.findMany({ where: { tenantId } }),
-      prisma.customer.findMany({ where: { tenantId } }),
+      // Sin el PIN del cliente: el agente local no lo necesita y no debe
+      // quedar copiado en otro equipo.
+      prisma.customer
+        .findMany({ where: { tenantId } })
+        .then((cs) => cs.map(({ pinHash, pinIntentos, pinBloqueadoHasta, ...c }) => c)),
 
       // Solo el turno abierto -- el daemon no puede abrir/cerrar turnos.
       prisma.shift.findMany({ where: { tenantId, status: 'OPEN' } }),

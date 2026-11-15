@@ -6,6 +6,7 @@ import { imprimirSilencioso, abrirCajon } from '../lib/printer'
 import ReciboEncabezado from './ReciboEncabezado'
 import ReciboPie from './ReciboPie'
 import { etiquetaCuenta } from '../lib/mesa'
+import { fraccionDe } from '../lib/division'
 
 const METHOD_LABEL = {
   EFECTIVO: 'Efectivo',
@@ -24,6 +25,30 @@ function etiquetaPago(p) {
   return p.cuentaFinanciera ? `${base} · ${p.cuentaFinanciera.nombre}` : base
 }
 
+// Cuenta dividida (modulo de division): lo de cada persona por separado, con
+// su parte de cada producto, su descuento/propina y como pago. Asi una sola
+// factura deja claro que le toco a cada uno.
+function seccionesDivision(order) {
+  return (order.subAccounts || [])
+    .filter((s) => s.status === 'PAID' || s.status === 'CREDIT')
+    .map((s) => ({
+      label: s.label,
+      invoiceNumber: s.invoiceNumber,
+      lineas: s.items.map((it) => ({
+        texto:
+          it.shareNum === it.shareDen
+            ? `${it.orderItem.qty} x ${it.orderItem.name}`
+            : `${fraccionDe(it.shareNum, it.shareDen)} ${it.orderItem.name}`,
+        monto: Number(it.amount),
+      })),
+      descuento: Number(s.discountShare) || 0,
+      propina: Number(s.tipShare) || 0,
+      total: Number(s.subtotal) - (Number(s.discountShare) || 0) + (Number(s.tipShare) || 0),
+      pagos: order.payments.filter((p) => p.subAccountId === s.id),
+      fiadoA: s.status === 'CREDIT' && s.customer ? `${s.customer.firstName} ${s.customer.lastName || ''}`.trim() : null,
+    }))
+}
+
 /**
  * Tirilla de venta: se abre sola al cerrar una cuenta. Si hay una impresora
  * termica emparejada (ver DatosBar > Impresora) sale directo por USB sin
@@ -38,6 +63,7 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
   const porPersona = splitCount > 1 ? totalPagado / splitCount : null
   const mesero = order.openedBy?.name
   const montoCredito = order.payments.filter((p) => p.method === 'CREDITO').reduce((s, p) => s + Number(p.amount), 0)
+  const secciones = seccionesDivision(order)
   const cambioTotal = order.payments
     .filter((p) => p.method === 'EFECTIVO' && Number(p.change) > 0)
     .reduce((s, p) => s + Number(p.change), 0)
@@ -84,17 +110,44 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
     if (order.isCourtesy) {
       l.push({ feed: 1 }, { texto: 'CORTESÍA', centro: true, negrita: true, grande: true }, { feed: 1 })
     } else {
-      l.push({ raya: true })
-      order.payments.forEach((p) => {
-        l.push({ cols: [etiquetaPago(p), money(p.amount)] })
-        if (p.referencia) l.push({ texto: `  Comprobante: ${p.referencia}` })
-      })
-      if (cambioTotal > 0) l.push({ cols: ['Cambio', money(cambioTotal)] })
+      // Cuenta dividida: los pagos van dentro de la seccion de cada persona
+      // (quien, cuanto y con que), no en una lista suelta.
+      if (!secciones.length) {
+        l.push({ raya: true })
+        order.payments.forEach((p) => {
+          l.push({ cols: [etiquetaPago(p), money(p.amount)] })
+          if (p.referencia) l.push({ texto: `  Comprobante: ${p.referencia}` })
+        })
+        if (cambioTotal > 0) l.push({ cols: ['Cambio', money(cambioTotal)] })
+      }
       if (montoCredito > 0) l.push({ feed: 1 }, { texto: 'CRÉDITO', centro: true, negrita: true, grande: true }, { feed: 1 })
     }
     if (porPersona) {
       l.push({ raya: true })
       l.push({ texto: `Dividido entre ${splitCount}: ${money(porPersona)} c/u` })
+    }
+    if (secciones.length) {
+      l.push({ raya: true }, { texto: `CUENTA DIVIDIDA ENTRE ${secciones.length}`, centro: true, negrita: true })
+      secciones.forEach((sec) => {
+        l.push({ raya: true })
+        l.push({
+          cols: [sec.label, sec.invoiceNumber ? `Factura #${String(sec.invoiceNumber).padStart(4, '0')}` : ''],
+          negrita: true,
+        })
+        sec.lineas.forEach((ln) => l.push({ cols: [`  ${ln.texto}`, money(ln.monto)] }))
+        if (sec.descuento > 0) l.push({ cols: ['  Descuento', `-${money(sec.descuento)}`] })
+        if (sec.propina > 0) l.push({ cols: ['  Propina', `+${money(sec.propina)}`] })
+        l.push({ cols: ['  Total', money(sec.total)], negrita: true })
+        if (sec.fiadoA) {
+          l.push({ cols: [`  Fiado a ${sec.fiadoA}`, money(sec.total)] })
+        } else {
+          sec.pagos.forEach((p) => {
+            l.push({ cols: [`  Pagó con ${etiquetaPago(p)}`, money(p.amount)] })
+            if (Number(p.change) > 0) l.push({ cols: [`  Recibido ${money(p.tendered)}`, `Cambio ${money(p.change)}`] })
+            if (p.referencia) l.push({ texto: `  Comprobante: ${p.referencia}` })
+          })
+        }
+      })
     }
     l.push({ raya: true })
     l.push({ texto: 'Gracias por su visita', centro: true })
@@ -238,6 +291,8 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
             <p className="text-center font-bold text-lg my-3 tracking-wide">CORTESÍA</p>
           ) : (
             <>
+              {!secciones.length && (
+              <>
               <div className="my-2 border-t border-dashed border-black/40" />
               <div className="space-y-1">
                 {order.payments.map((p) => (
@@ -256,6 +311,8 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
                   </div>
                 )}
               </div>
+              </>
+              )}
               {montoCredito > 0 && <p className="text-center font-bold text-lg my-3 tracking-wide">CRÉDITO</p>}
             </>
           )}
@@ -266,6 +323,64 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
               <p>
                 Dividido entre {splitCount}: {money(porPersona)} c/u
               </p>
+            </>
+          )}
+
+          {secciones.length > 0 && (
+            <>
+              <div className="my-2 border-t border-dashed border-black/40" />
+              <p className="text-center font-bold">Cuenta dividida entre {secciones.length}</p>
+              {secciones.map((sec, i) => (
+                <div key={i} className="mt-2 pt-2 border-t border-dashed border-black/30">
+                  <div className="flex justify-between font-bold">
+                    <span>{sec.label}</span>
+                    {sec.invoiceNumber && <span>Factura #{String(sec.invoiceNumber).padStart(4, '0')}</span>}
+                  </div>
+                  {sec.lineas.map((ln, j) => (
+                    <div key={j} className="flex justify-between pl-2">
+                      <span>{ln.texto}</span>
+                      <span>{money(ln.monto)}</span>
+                    </div>
+                  ))}
+                  {sec.descuento > 0 && (
+                    <div className="flex justify-between pl-2">
+                      <span>Descuento</span>
+                      <span>-{money(sec.descuento)}</span>
+                    </div>
+                  )}
+                  {sec.propina > 0 && (
+                    <div className="flex justify-between pl-2">
+                      <span>Propina</span>
+                      <span>+{money(sec.propina)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between pl-2 font-semibold">
+                    <span>Total</span>
+                    <span>{money(sec.total)}</span>
+                  </div>
+                  {sec.fiadoA ? (
+                    <div className="flex justify-between pl-2">
+                      <span>Fiado a {sec.fiadoA}</span>
+                      <span>{money(sec.total)}</span>
+                    </div>
+                  ) : (
+                    sec.pagos.map((p) => (
+                      <div key={p.id} className="pl-2">
+                        <div className="flex justify-between">
+                          <span>Pagó con {etiquetaPago(p)}</span>
+                          <span>{money(p.amount)}</span>
+                        </div>
+                        {Number(p.change) > 0 && (
+                          <div className="flex justify-between">
+                            <span>Recibido {money(p.tendered)}</span>
+                            <span>Cambio {money(p.change)}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              ))}
             </>
           )}
 

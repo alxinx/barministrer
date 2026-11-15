@@ -34,6 +34,12 @@ export default {
         // night se mantiene fijo como texto de contraste sobre el acento.
         night: conVariable('--color-night'),
         amber: conVariable('--color-amber'),
+        persona1: conVariable('--color-persona-1'),
+        persona2: conVariable('--color-persona-2'),
+        persona3: conVariable('--color-persona-3'),
+        persona4: conVariable('--color-persona-4'),
+        persona5: conVariable('--color-persona-5'),
+        persona6: conVariable('--color-persona-6'),
         amberHover: conVariable('--color-amber-hover'),
         focus: conVariable('--color-focus'),
         // El resto SI cambia con el tema (ver index.css).

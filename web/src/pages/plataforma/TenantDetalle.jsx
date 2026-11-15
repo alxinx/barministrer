@@ -558,6 +558,23 @@ export default function TenantDetalle() {
           </div>
           <div className="flex items-center justify-between py-2 border-t border-edge mt-2 pt-4">
             <div>
+              <p className="text-sm font-medium">División de cuenta</p>
+              <p className="text-xs text-muted mt-0.5">
+                Cada quien paga lo suyo o partes iguales, QR en la mesa para que los clientes se repartan desde el
+                celular y fiado por persona con PIN del cliente
+              </p>
+            </div>
+            <button
+              type="button"
+              className={tenant.moduloDivisionCuenta ? 'btn-primary' : 'btn-ghost'}
+              onClick={() => toggleModulo('moduloDivisionCuenta')}
+              disabled={togglingModulo}
+            >
+              {tenant.moduloDivisionCuenta ? 'Activado' : 'Desactivado'}
+            </button>
+          </div>
+          <div className="flex items-center justify-between py-2 border-t border-edge mt-2 pt-4">
+            <div>
               <p className="text-sm font-medium">Eliminar productos</p>
               <p className="text-xs text-muted mt-0.5">
                 Deja que el ADMIN del bar elimine un producto del todo (no solo suspenderlo). Solo plataforma

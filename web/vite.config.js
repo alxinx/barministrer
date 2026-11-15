@@ -18,6 +18,7 @@ export default defineConfig({
     // celular, no al servidor).
     proxy: {
       '/api': { target: 'http://api:4000', changeOrigin: true },
+      '/socket.io': { target: 'http://api:4000', changeOrigin: true, ws: true },
     },
   },
 })

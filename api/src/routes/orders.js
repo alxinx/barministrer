@@ -8,6 +8,9 @@ import { avisarEncargados, avisarTenant } from '../lib/realtime.js'
 import { calcularCostos } from '../lib/costos.js'
 import { resolverCuentaPago } from '../lib/cuentaPago.js'
 import { consumirInsumoFIFO, restaurarInsumoFIFO } from '../lib/consumoInsumo.js'
+import { etiquetaCuenta, liberarMesa, repartirDescuentoPorUtilidad, turnoParaCobrar, revocarQr } from '../lib/cuentas.js'
+import { avisarSplit } from '../lib/realtime.js'
+import { asignarRestanteAlUltimo } from '../lib/divisionOps.js'
 
 export const orderRoutes = Router()
 const puedeCerrar = requireRole('ADMIN', 'CAJERO') // cobrar/cerrar cuenta no es cosa de mesera
@@ -40,20 +43,23 @@ const ORDER_INCLUDE = {
       creditLimit: true,
     },
   },
-}
-
-// Nombre de la cuenta para textos (movimientos, fiados, conceptos): "mesa 07"
-// o "mostrador" si es una venta sin mesa (Order.tableId null).
-function etiquetaCuenta(order) {
-  return order.table ? `mesa ${order.table.number}` : 'mostrador'
-}
-
-// Al cerrar: la mesa queda libre y sus fusiones temporales se sueltan (la
-// fusion dura lo que dura la cuenta, nunca mas). Mostrador no tiene mesa.
-async function liberarMesa(tx, tableId) {
-  if (!tableId) return
-  await tx.barTable.update({ where: { id: tableId }, data: { status: 'AVAILABLE' } })
-  await tx.barTable.updateMany({ where: { groupId: tableId }, data: { groupId: null, status: 'AVAILABLE' } })
+  // Cuenta dividida: quien pago que. La pantalla decide si "Cerrar cuenta"
+  // abre la division, y la factura imprime lo de cada persona por separado.
+  subAccounts: {
+    where: { status: { not: 'CANCELLED' } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true,
+      label: true,
+      status: true,
+      subtotal: true,
+      discountShare: true,
+      tipShare: true,
+      invoiceNumber: true,
+      customer: { select: { firstName: true, lastName: true } },
+      items: { select: { shareNum: true, shareDen: true, amount: true, orderItem: { select: { name: true, variantName: true, qty: true } } } },
+    },
+  },
 }
 
 function total(order) {
@@ -145,6 +151,24 @@ async function ingredienteFaltante(productId, cantidadVendida) {
     }
   }
   return null
+}
+
+// Ronda tarde en una cuenta dividida donde ya pagaron todos menos uno: lo
+// nuevo le queda a esa persona (o a una nueva). Si la cuenta no se esta
+// dividiendo, no hace nada.
+async function completarDivision(orderId, tenantId) {
+  const [pagadas, cuenta] = await Promise.all([
+    prisma.subAccount.count({ where: { orderId, status: { in: ['PAID', 'CREDIT'] } } }),
+    prisma.order.findUnique({ where: { id: orderId }, select: { divisionModo: true } }),
+  ])
+  if (!pagadas && cuenta?.divisionModo !== 'IGUALES') return
+  try {
+    await prisma.$transaction((tx) => asignarRestanteAlUltimo(tx, { orderId, tenantId }))
+  } catch (err) {
+    // Nunca frena la venta: si choca con otro cambio en ese instante, el
+    // producto queda sin dueño y la pantalla de caja lo completa al abrirse.
+    console.warn('[division] no se pudo asignar la ronda tarde:', err.message)
+  }
 }
 
 // --- Mas pedidos por zona ----------------------------------------------------
@@ -494,6 +518,12 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
     })
   }
 
+  // "Ultima ronda": si la mesa esta dividiendo por QR, los celulares ven el
+  // producto nuevo en vivo como pendiente por asignar.
+  if (status === 'ACTIVE') {
+    await completarDivision(order.id, req.auth.tenantId)
+    avisarSplit(req.auth.tenantId, order.id)
+  }
   res.status(201).json({ ...updated, total: total(updated) })
 })
 
@@ -546,6 +576,8 @@ orderRoutes.post('/orders/:id/send', puedeGestionarPrePedidos, async (req, res) 
 
   const updated = await prisma.order.findFirst({ where: { id: order.id }, include: ORDER_INCLUDE })
   avisarEncargados(req.auth.tenantId, 'pre-pedido:enviado', { orderId: order.id })
+  await completarDivision(order.id, req.auth.tenantId)
+  avisarSplit(req.auth.tenantId, order.id)
   res.json({ ...updated, total: total(updated) })
 })
 
@@ -599,6 +631,16 @@ orderRoutes.patch('/orders/:id/items/:itemId/void', async (req, res) => {
   const item = await prisma.orderItem.findFirst({ where: { id: req.params.itemId, orderId: order.id } })
   if (!item) return res.status(404).json({ error: 'Producto no encontrado en esta cuenta' })
   if (item.status === 'VOIDED') return res.status(400).json({ error: 'Ese producto ya estaba devuelto' })
+
+  // Cuenta dividida: si alguien ya pago o fio este producto, devolverlo
+  // dejaria su pago sin respaldo. Primero se corrige esa subcuenta.
+  const parteCongelada = await prisma.subAccountItem.findFirst({
+    where: { orderItemId: item.id, subAccount: { status: { in: ['PAID', 'CREDIT'] } } },
+    select: { subAccount: { select: { label: true } } },
+  })
+  if (parteCongelada) {
+    return res.status(400).json({ error: `${parteCongelada.subAccount.label} ya pagó este producto: no se puede devolver` })
+  }
 
   const { pin, reason, qty: qtyBody, confirmaSinPreparar } = req.body || {}
 
@@ -720,8 +762,11 @@ orderRoutes.patch('/orders/:id/items/:itemId/void', async (req, res) => {
       createdById: autorId,
     })
   })
+  // Devuelto entero: ya no le toca a nadie en la division.
+  if (qtyDevuelta === item.qty) await prisma.subAccountItem.deleteMany({ where: { orderItemId: item.id } })
   avisarTenant(req.auth.tenantId, 'inventario:actualizado', {})
   if (order.shiftId) avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId: order.shiftId })
+  avisarSplit(req.auth.tenantId, order.id)
   res.json(updated)
 })
 
@@ -817,6 +862,7 @@ orderRoutes.post('/orders/:id/vaciar', puedeCerrar, async (req, res) => {
   })
   avisarTenant(req.auth.tenantId, 'inventario:actualizado', {})
   if (order.shiftId) avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId: order.shiftId })
+  await revocarQr(order.id)
   res.json({ vaciada: true })
 })
 
@@ -832,14 +878,18 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
   // pasar al siguiente turno al cerrar caja, en vez de cobrarla antes). Si es
   // asi, se liquida contra el turno que esta abierto ahora: es el que de
   // verdad va a tener esta plata en el cajon para su propio cuadre.
-  let shiftId = order.shiftId
-  if (shiftId) {
-    const turnoDeApertura = await prisma.shift.findUnique({ where: { id: shiftId } })
-    if (turnoDeApertura?.status === 'CLOSED') {
-      const abierto = await prisma.shift.findFirst({ where: { tenantId: req.auth.tenantId, status: 'OPEN' } })
-      if (!abierto) return res.status(400).json({ error: 'No hay un turno abierto. Abre caja antes de cobrar esta cuenta.' })
-      shiftId = abierto.id
-    }
+  const shiftId = await turnoParaCobrar(req.auth.tenantId, order.shiftId)
+  if (order.shiftId && !shiftId) {
+    return res.status(400).json({ error: 'No hay un turno abierto. Abre caja antes de cobrar esta cuenta.' })
+  }
+
+  // Cuenta dividida con alguien que ya pago o fio su parte: el cierre normal
+  // cobraria todo de nuevo. Se termina desde la division, persona por persona.
+  const partesCongeladas = await prisma.subAccount.count({
+    where: { orderId: order.id, status: { in: ['PAID', 'CREDIT'] } },
+  })
+  if (partesCongeladas > 0) {
+    return res.status(400).json({ error: 'Esta cuenta está dividida y alguien ya pagó su parte: cobra el resto desde Dividir cuenta' })
   }
 
   const cuenta = total(order)
@@ -1009,16 +1059,7 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
         // trata como 0 para repartir (una linea ya vendida a perdida no debe
         // "ganar" descuento encima), pero sigue contando en costos.total para
         // el chequeo de perdida de arriba.
-        const activos = order.items.filter((i) => i.status === 'ACTIVE')
-        const utilidades = activos.map((i) => ({
-          id: i.id,
-          utilidad: Math.max(0, Number(i.price) * i.qty - (costos.porItem.get(i.id) || 0)),
-        }))
-        const totalUtilidad = utilidades.reduce((s, u) => s + u.utilidad, 0)
-        for (const u of utilidades) {
-          const parte = totalUtilidad > 0 ? discountAmount * (u.utilidad / totalUtilidad) : 0
-          await tx.orderItem.update({ where: { id: u.id }, data: { discountAmount: parte } })
-        }
+        await repartirDescuentoPorUtilidad(tx, order.items.filter((i) => i.status === 'ACTIVE'), discountAmount, costos)
       }
       // Create (no createMany): createMany no devuelve las filas creadas en
       // MySQL, y aqui si hace falta el id de vuelta -- el movimiento
@@ -1077,6 +1118,10 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
     })
   }
 
+  // Una division a medio armar (nadie habia pagado) queda sin efecto: la
+  // cuenta se cobro entera.
+  await prisma.subAccount.updateMany({ where: { orderId: order.id, status: 'OPEN' }, data: { status: 'CANCELLED' } })
+  await revocarQr(order.id)
   avisarTenant(req.auth.tenantId, 'mesas:actualizadas', {})
   avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId })
 

@@ -15,6 +15,7 @@
  */
 import { anchoColumnas } from './printer'
 import { PIE_PAGINA_SISTEMA } from './brand'
+import QRCode from 'qrcode'
 
 const FUENTE = 'Arial, Helvetica, sans-serif'
 const MARGEN = 16
@@ -130,6 +131,17 @@ async function armarTrazos(tenant, lineas, ancho) {
       y += l.feed * 16
       continue
     }
+    if (l.qr) {
+      // QR de modulos cuadrados, centrado. Se dibuja nitido en blanco y
+      // negro (sin tramado) para que cualquier celular lo lea del papel.
+      const { modules } = QRCode.create(l.qr, { errorCorrectionLevel: 'M' })
+      const tamano = Math.floor(Math.min(240, anchoUtil) / (modules.size + 4))
+      const lado = tamano * modules.size
+      y += 6
+      trazos.push({ tipo: 'qr', modules, tamano, x: Math.round(ancho / 2 - lado / 2), y })
+      y += lado + 12
+      continue
+    }
     const fontPx = l.grande ? 20 : 14
     if (l.cols) {
       trazos.push({ tipo: 'cols', izq: String(l.cols[0]), der: String(l.cols[1]), y, fontPx, negrita: l.negrita })
@@ -187,6 +199,13 @@ async function dibujarCanvas(tenant, lineas) {
   for (const t of trazos) {
     if (t.tipo === 'logo') {
       ctx.drawImage(t.img, t.x, t.y, t.w, t.h)
+    } else if (t.tipo === 'qr') {
+      const { size, data } = t.modules
+      for (let fila = 0; fila < size; fila++) {
+        for (let col = 0; col < size; col++) {
+          if (data[fila * size + col]) ctx.fillRect(t.x + col * t.tamano, t.y + fila * t.tamano, t.tamano, t.tamano)
+        }
+      }
     } else if (t.tipo === 'raya') {
       ctx.strokeStyle = '#000'
       ctx.lineWidth = 1

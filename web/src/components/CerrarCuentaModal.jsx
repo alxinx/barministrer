@@ -6,6 +6,7 @@ import MoneyInput from './MoneyInput'
 import PinField from './PinField'
 import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useCuentasPago } from '../hooks/useCuentasPago'
+import { DIVIDIR_CUENTA_OCULTO } from '../lib/division'
 import {
   MAX_TRANSACCIONES_RECORDADAS,
   activarCodigoRecordado,
@@ -62,15 +63,24 @@ export default function CerrarCuentaModal({
   tenant,
   onClose,
   onConfirm,
+  // Modulo de division: abre la pantalla de division en vez del reparto del
+  // comprobante de siempre (solo si el bar tiene el modulo).
+  onDividir,
+  // Cobrar la parte de UNA persona de una cuenta dividida: { label }.
+  // Descuento, propina, cortesia y fiado son de toda la cuenta (se fijan en
+  // la division), asi que aqui no aparecen.
+  subcuenta,
 }) {
   const { session } = useAuth()
   const userId = session?.user?.id
   const cuentasPago = useCuentasPago()
-  const tarjetasDisponibles = customer ? METHOD_CARDS : METHOD_CARDS.filter((c) => c.key !== 'CREDITO')
+  const tarjetasDisponibles =
+    customer && !subcuenta ? METHOD_CARDS : METHOD_CARDS.filter((c) => c.key !== 'CREDITO')
   const nombreCliente = customer
     ? [customer.firstName, customer.lastName].filter(Boolean).join(' ') + (customer.alias ? ` (${customer.alias})` : '')
     : null
   const itemsActivos = items.filter((i) => i.status === 'ACTIVE')
+  const divisionReal = Boolean(onDividir && tenant?.moduloDivisionCuenta)
   const [desgloseAbierto, setDesgloseAbierto] = useState(false)
   const [splitOpen, setSplitOpen] = useState(false)
   const [splitCount, setSplitCount] = useState(1)
@@ -88,6 +98,12 @@ export default function CerrarCuentaModal({
   // (ver tarjetasDisponibles abajo). Sin cuentas, esa tarjeta vuelve a
   // comportarse como una mas (prende/apaga un campo generico).
   const [transferenciaExpandida, setTransferenciaExpandida] = useState(false)
+  // El ultimo medio que toca el operador sale de primero en el detalle de
+  // abajo: es en el que va a escribir el monto, no tiene que bajar a
+  // buscarlo. Cada fila (y la apertura de Transferencia) lleva un sello
+  // creciente y se ordena por el.
+  const secuencia = useRef(0)
+  const [ordenTransferencia, setOrdenTransferencia] = useState(0)
   const {
     pin,
     setPin,
@@ -127,7 +143,7 @@ export default function CerrarCuentaModal({
   // reemplaza la decision anterior de "propina fuera del sistema". No es
   // courtesy porque de una cortesia no se cobra nada.
   const porcentajePropina = Number(tenant?.propinaPorcentaje) || 0
-  const propinaDisponible = !courtesy && porcentajePropina > 0
+  const propinaDisponible = !courtesy && !subcuenta && porcentajePropina > 0
   const propina = propinaDisponible && propinaActiva ? Math.round((valorConDescuento * porcentajePropina) / 100) : 0
   const montoACobrar = valorConDescuento + propina
 
@@ -169,6 +185,7 @@ export default function CerrarCuentaModal({
     // Con cuentas registradas, la tarjeta "Transferencia" no agrega nada por
     // si sola: solo abre/cierra sus pills (ver tarjetasDisponibles abajo).
     if (card.key === 'TRANSFERENCIA' && cuentasPago.length > 0) {
+      if (!transferenciaExpandida) setOrdenTransferencia(++secuencia.current)
       setTransferenciaExpandida((v) => !v)
       return
     }
@@ -178,7 +195,7 @@ export default function CerrarCuentaModal({
     } else {
       if (restante <= 0 && rows.length > 0) return
       const monto = rows.length === 0 ? montoACobrar : restante > 0 ? restante : 0
-      setRows((prev) => [...prev, { method: card.key, amount: String(monto), tendered: '', referencia: '' }])
+      setRows((prev) => [...prev, { method: card.key, amount: String(monto), tendered: '', referencia: '', orden: ++secuencia.current }])
     }
   }
   // Cada clic en un pill SUMA una fila nueva, nunca reemplaza una existente:
@@ -196,6 +213,7 @@ export default function CerrarCuentaModal({
         amount: String(monto),
         tendered: '',
         referencia: '',
+        orden: ++secuencia.current,
       },
     ])
   }
@@ -238,7 +256,7 @@ export default function CerrarCuentaModal({
     const ahora = Date.now()
     const esDobleTap = ahora - ultimoTapRef.current < 400
     ultimoTapRef.current = esDobleTap ? 0 : ahora
-    if (esDobleTap && puedeDescuento && !discountOpen) activarDescuento()
+    if (esDobleTap && puedeDescuento && !discountOpen && !subcuenta) activarDescuento()
   }
 
   function cambiarCodigo() {
@@ -379,9 +397,18 @@ export default function CerrarCuentaModal({
           con su monto y su comprobante juntos) vive en esta misma zona de
           abajo, junto a los demas medios -- nunca metido entre la tarjeta de
           Transferencia y la de Datafono en la grilla de arriba. */}
+      <div className="flex flex-col gap-3 empty:hidden">
       {cuentasPago.length > 0 &&
         (transferenciaExpandida || rows.some((r) => tarjetaDeMetodo(r.method) === 'TRANSFERENCIA')) && (
-          <div className="bg-raised border border-edge rounded-xl p-3 space-y-2.5">
+          <div
+            className="bg-raised border border-edge rounded-xl p-3 space-y-2.5"
+            style={{
+              order: -Math.max(
+                ordenTransferencia,
+                ...rows.filter((r) => tarjetaDeMetodo(r.method) === 'TRANSFERENCIA').map((r) => r.orden || 0)
+              ),
+            }}
+          >
             <p className="text-xs font-semibold text-muted">Transferencia</p>
             <div className="flex flex-wrap gap-1.5">
               {cuentasPago.map((c) => (
@@ -441,7 +468,7 @@ export default function CerrarCuentaModal({
         const esTransferencia = tarjetaDeMetodo(r.method) === 'TRANSFERENCIA'
         const cambio = r.method === 'EFECTIVO' && r.tendered ? Number(r.tendered) - Number(r.amount || 0) : 0
         return (
-          <div key={i} className="bg-raised border border-edge rounded-xl p-3 space-y-2.5">
+          <div key={r.orden ?? i} className="bg-raised border border-edge rounded-xl p-3 space-y-2.5" style={{ order: -(r.orden || 0) }}>
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold text-muted">{card?.label}</p>
               <button
@@ -493,6 +520,7 @@ export default function CerrarCuentaModal({
           </div>
         )
       })}
+      </div>
 
       <p className={`text-sm font-semibold ${rows.length === 0 ? 'text-muted' : restante === 0 ? 'text-libre' : 'text-ocupada'}`}>
         {rows.length === 0
@@ -546,8 +574,11 @@ export default function CerrarCuentaModal({
         }`}
       >
         <header className="flex items-center justify-between">
-          <h2 onClick={() => setClickCount((c) => c + 1)} className="text-lg font-bold select-none cursor-default">
-            Cerrar cuenta
+          <h2
+            onClick={() => !subcuenta && setClickCount((c) => c + 1)}
+            className="text-lg font-bold select-none cursor-default"
+          >
+            {subcuenta ? `Cobrar a ${subcuenta.label}` : 'Cerrar cuenta'}
           </h2>
           <div
             onClick={tapTotalACobrar}
@@ -602,14 +633,16 @@ export default function CerrarCuentaModal({
 
         {/* Dividir cuenta: a la vista apenas abre el modal, grande, para que
             nadie tenga que buscarlo cuando la mesa pide pagar por separado. */}
+        {!subcuenta && !DIVIDIR_CUENTA_OCULTO && (
         <button
           type="button"
           onClick={() => {
+            if (divisionReal) return onDividir()
             // Abrir ya en 2: dividir entre 1 no es dividir.
             setSplitCount(splitOpen ? 1 : 2)
             setSplitOpen(!splitOpen)
           }}
-          aria-pressed={splitOpen}
+          aria-pressed={divisionReal ? undefined : splitOpen}
           className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border-2 text-left transition-colors ${
             splitOpen ? 'border-amber bg-amber/15' : 'border-dashed border-amber/60 bg-amber/5 hover:bg-amber/10 hover:border-amber'
           }`}
@@ -620,15 +653,24 @@ export default function CerrarCuentaModal({
           <span className="flex-1 min-w-0">
             <span className="block text-base font-bold text-amberText">Dividir cuenta</span>
             <span className="block text-xs text-muted">
-              {splitOpen ? 'Toca de nuevo para quitar la división' : 'Pagar entre varias personas'}
+              {divisionReal
+                ? 'Cada quien paga lo suyo, o partes iguales'
+                : splitOpen
+                  ? 'Toca de nuevo para quitar la división'
+                  : 'Pagar entre varias personas'}
             </span>
           </span>
-          <Icon.chevronDown
-            width={18}
-            height={18}
-            className={`shrink-0 text-amberText transition-transform ${splitOpen ? 'rotate-180' : ''}`}
-          />
+          {divisionReal ? (
+            <Icon.chevronRight width={18} height={18} className="shrink-0 text-amberText" />
+          ) : (
+            <Icon.chevronDown
+              width={18}
+              height={18}
+              className={`shrink-0 text-amberText transition-transform ${splitOpen ? 'rotate-180' : ''}`}
+            />
+          )}
         </button>
+        )}
 
         {/* En movil/resoluciones bajas, una sola columna de arriba hacia
             abajo. Desde 800px, dos columnas: medios de pago a la izquierda,
@@ -825,7 +867,7 @@ export default function CerrarCuentaModal({
           </div>
         </div>
 
-        {clickCount >= 3 && (
+        {clickCount >= 3 && !subcuenta && (
           <div className="flex items-center justify-between pt-1">
             <span className="text-xs font-semibold text-muted">Cortesía</span>
             <button

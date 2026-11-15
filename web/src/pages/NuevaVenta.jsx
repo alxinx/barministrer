@@ -16,6 +16,9 @@ import TableContextMenu from '../components/TableContextMenu'
 import TrasladarMesaModal from '../components/TrasladarMesaModal'
 import HistorialMesaModal from '../components/HistorialMesaModal'
 import ReciboModal from '../components/ReciboModal'
+import DivisionCuenta from '../components/DivisionCuenta'
+import QrDivisionModal from '../components/QrDivisionModal'
+import { QR_Y_FIAR_PAUSADOS } from '../lib/division'
 import { Icon, zoneIcon } from '../components/Icons'
 import { unidadesDisponibles } from '../lib/recetas'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
@@ -94,6 +97,8 @@ export default function NuevaVenta() {
   // a buscar plata): se pueden retomar desde el boton de mostrador.
   const [mostradorAbiertas, setMostradorAbiertas] = useState([])
   const [vaciando, setVaciando] = useState(false)
+  const [dividiendo, setDividiendo] = useState(false)
+  const [qrDivision, setQrDivision] = useState(false)
   useEffect(() => {
     const el = panelRef.current
     if (!el) return
@@ -465,6 +470,28 @@ export default function NuevaVenta() {
     })
   }
 
+  const moduloDivision = Boolean(session?.tenant?.moduloDivisionCuenta)
+  const cuentaDividida = moduloDivision && (order?.subAccounts?.length ?? 0) > 0
+
+  // "Cerrar cuenta" de una cuenta que ya se esta dividiendo va directo a la
+  // division: el cobro normal ya no aplica si alguien pago su parte.
+  function abrirCobro() {
+    if (cuentaDividida) setDividiendo(true)
+    else setCerrando(true)
+  }
+
+  // Cuando la ultima persona paga, la cuenta se cierra sola en el servidor:
+  // aqui solo se muestra la factura y se libera la pantalla.
+  async function divisionCerrada() {
+    const cerrada = await api(`/orders/${order.id}`)
+    setDividiendo(false)
+    setRecibo({ order: cerrada, splitCount: 1 })
+    setOrder(null)
+    setTable(null)
+    recargarZonas()
+    cargarMostrador()
+  }
+
   // Vaciar deja la venta de mostrador sin efecto (los productos vuelven al
   // inventario): se cierra el panel como al cobrar, pero sin tirilla.
   function vaciarMostrador() {
@@ -549,7 +576,8 @@ export default function NuevaVenta() {
       if (!actual) return show({ message: 'Esa mesa no tiene una cuenta abierta' })
       setTable(t)
       setOrder(actual)
-      setCerrando(true)
+      if (moduloDivision && actual.subAccounts?.length) setDividiendo(true)
+      else setCerrando(true)
     } catch (err) {
       show(err)
     }
@@ -1162,9 +1190,20 @@ export default function NuevaVenta() {
               </div>
             )}
 
+            {moduloDivision && !QR_Y_FIAR_PAUSADOS && order && itemsActivos.length > 0 && (
+              // Cualquier rol: la mesera tambien le enseña el QR a la mesa.
+              <button
+                type="button"
+                onClick={() => setQrDivision(true)}
+                className="btn-ghost h-11 w-full mt-2 text-sm"
+              >
+                <Icon.grid width={16} height={16} />
+                QR para dividir la cuenta
+              </button>
+            )}
             {puedeCobrar && order && itemsActivos.length > 0 && (
               <button
-                onClick={() => setCerrando(true)}
+                onClick={abrirCobro}
                 className="btn-ghost h-14 w-full mt-2 border-ocupada/60 hover:bg-ocupada/10"
               >
                 <Icon.receipt width={18} height={18} className="text-ocupada" />
@@ -1280,6 +1319,39 @@ export default function NuevaVenta() {
           tenant={session?.tenant}
           onClose={() => setCerrando(false)}
           onConfirm={cerrarCuenta}
+          onDividir={() => {
+            setCerrando(false)
+            setDividiendo(true)
+          }}
+        />
+      )}
+
+      {dividiendo && order && (
+        <DivisionCuenta
+          orderId={order.id}
+          tenant={session?.tenant}
+          role={session?.user.role}
+          puedeDescuento={puedeDescuento}
+          onVolver={() => {
+            setDividiendo(false)
+            api(`/orders/${order.id}`).then(setOrder)
+            if (!cuentaDividida) setCerrando(true)
+          }}
+          onSalir={() => {
+            setDividiendo(false)
+            api(`/orders/${order.id}`).then(setOrder)
+          }}
+          onCerrada={divisionCerrada}
+        />
+      )}
+
+      {qrDivision && order && (
+        <QrDivisionModal
+          orderId={order.id}
+          mesa={table?.mostrador ? null : table?.number}
+          tenant={session?.tenant}
+          puedeImprimir={puedeCobrar}
+          onClose={() => setQrDivision(false)}
         />
       )}
 

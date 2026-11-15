@@ -7,6 +7,7 @@ import { diaLocal, rangoValido, sumarDias } from '../lib/fechas.js'
 import { crearShiftExpense } from '../lib/shiftExpense.js'
 import { buscarTurnosDelRango } from '../lib/turnosRango.js'
 import { avisarTenant } from '../lib/realtime.js'
+import { revocarQr } from '../lib/cuentas.js'
 
 export const shiftRoutes = Router()
 const cajero = requireRole('ADMIN', 'CAJERO')
@@ -563,6 +564,23 @@ shiftRoutes.post('/shifts/:id/close', cajero, async (req, res) => {
   }
   if (!pin?.toString().trim()) return res.status(400).json({ error: 'Escribe el PIN de quien cierra la caja' })
 
+  // Mesa dividida a medio pagar: la plata de quien ya pago esta en el cajon
+  // pero la cuenta sigue abierta, asi que el cuadre no la veria. Se termina
+  // de cobrar (o se fia) antes de cerrar caja. Validado aqui, no en la
+  // pantalla.
+  const aMedioPagar = await prisma.order.findMany({
+    where: {
+      tenantId: req.auth.tenantId,
+      status: 'OPEN',
+      subAccounts: { some: { status: { in: ['PAID', 'CREDIT'] } } },
+    },
+    select: { table: { select: { number: true } } },
+  })
+  if (aMedioPagar.length) {
+    const cuales = aMedioPagar.map((o) => (o.table ? `mesa ${o.table.number}` : 'mostrador')).join(', ')
+    return res.status(400).json({ error: `Hay cuentas divididas a medio pagar (${cuales}). Termina de cobrarlas antes de cerrar la caja.` })
+  }
+
   // Solo se limita aqui, no toda la ruta: falta un conteo o un medio de pago
   // no tiene nada que ver con un PIN mal escrito (ver pinLimiter en
   // middleware/rateLimit.js).
@@ -603,6 +621,12 @@ shiftRoutes.post('/shifts/:id/close', cajero, async (req, res) => {
       expenses: { include: { authorizedBy: { select: { id: true, name: true } } } },
     },
   })
+  // Caja cerrada: ningun QR de division sigue vivo, en ninguna mesa.
+  const conQr = await prisma.order.findMany({
+    where: { tenantId: req.auth.tenantId, splitTokenHash: { not: null } },
+    select: { id: true },
+  })
+  await Promise.all(conQr.map((o) => revocarQr(o.id)))
   avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId: shift.id })
   res.json(updated)
 })

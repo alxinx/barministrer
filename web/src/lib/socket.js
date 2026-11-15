@@ -1,7 +1,9 @@
 import { io } from 'socket.io-client'
 import { token } from './api'
 
-const BASE = import.meta.env.VITE_API_URL || 'http://localhost:4000'
+// Mismo origen por defecto: el dev server reenvia /socket.io a la API (ver
+// vite.config.js), asi funciona igual desde el Mac, el celular o un tunel.
+export const BASE = import.meta.env.VITE_API_URL || window.location.origin
 
 let socket = null
 

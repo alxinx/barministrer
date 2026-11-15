@@ -38,6 +38,15 @@
      En los temas lima, amber es el acento de marca y warning conserva el
      amarillo/naranja semantico para alertas y estados de inventario. */
   :root {
+    /* Colores de persona en una cuenta dividida: distinguen de quien es
+       cada producto. Nunca verde, rojo ni el acento (ya significan pagado,
+       ocupado y seleccionado). Cada tema los ajusta a su propio tono. */
+    --color-persona-1: 96 165 250;
+    --color-persona-2: 167 139 250;
+    --color-persona-3: 244 114 182;
+    --color-persona-4: 34 211 238;
+    --color-persona-5: 251 146 60;
+    --color-persona-6: 129 140 248;
     --color-night: 14 12 19; /* #0E0C13, fijo en ambos temas */
     --color-amber: 232 163 61; /* #E8A33D */
     --color-amber-hover: 242 178 85; /* #F2B255 */
@@ -67,6 +76,12 @@
   }
 
   :root[data-theme='sepia'] {
+    --color-persona-1: 47 93 138;
+    --color-persona-2: 107 76 154;
+    --color-persona-3: 162 62 107;
+    --color-persona-4: 25 94 102;
+    --color-persona-5: 154 69 24;
+    --color-persona-6: 74 85 162;
     --color-canvas: 238 227 209; /* #EEE3D1 */
     --color-surface: 248 241 228; /* #F8F1E4 */
     --color-raised: 255 251 242; /* #FFFBF2 */
@@ -95,6 +110,12 @@
   }
 
   :root[data-theme='lime'] {
+    --color-persona-1: 37 99 235;
+    --color-persona-2: 124 58 237;
+    --color-persona-3: 190 24 93;
+    --color-persona-4: 14 116 144;
+    --color-persona-5: 194 65 12;
+    --color-persona-6: 79 70 229;
     --color-amber: 132 204 22; /* #84CC16 */
     --color-amber-hover: 101 163 13; /* #65A30D */
     --color-amber-text: 77 124 15; /* #4D7C0F */
@@ -120,6 +141,12 @@
   }
 
   :root[data-theme='obsidiana'] {
+    --color-persona-1: 96 165 250;
+    --color-persona-2: 167 139 250;
+    --color-persona-3: 244 114 182;
+    --color-persona-4: 34 211 238;
+    --color-persona-5: 251 146 60;
+    --color-persona-6: 129 140 248;
     --color-amber: 132 204 22; /* #84CC16 */
     --color-amber-hover: 101 163 13; /* #65A30D */
     --color-amber-text: 163 230 53; /* #A3E635 */

@@ -34,6 +34,7 @@ function tenantPublic(tenant) {
     cajeroAplicaDescuentos: tenant.cajeroAplicaDescuentos,
     moduloCajasBancos: tenant.moduloCajasBancos,
     moduloCompras: tenant.moduloCompras,
+    moduloDivisionCuenta: tenant.moduloDivisionCuenta,
     permiteEliminarProductos: tenant.permiteEliminarProductos,
     permiteEliminarRecetas: tenant.permiteEliminarRecetas,
   }

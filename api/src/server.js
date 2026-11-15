@@ -18,6 +18,8 @@ import { comprasRoutes } from './routes/compras.js'
 import { importacionRoutes } from './routes/importacion.js'
 import { platformAuthRoutes, platformRoutes } from './routes/platform.js'
 import { agentRoutes } from './routes/agent.js'
+import { divisionRoutes } from './routes/division.js'
+import { splitPublicoRoutes } from './routes/splitPublico.js'
 import { requireAuth, requirePlatformAuth } from './middleware/auth.js'
 import { apiLimiter } from './middleware/rateLimit.js'
 import { avisoCambios } from './middleware/avisoCambios.js'
@@ -66,8 +68,14 @@ app.use('/api/platform', requirePlatformAuth, platformRoutes)
 // que /api/auth de abajo.
 app.use('/api/agent', agentRoutes)
 
+// Vista publica del QR de division de cuenta: sin sesion, con su propio
+// control de acceso por token (ver routes/splitPublico.js). Tambien va antes
+// de los app.use('/api', requireAuth, ...) para que no le pidan sesion.
+app.use('/api/public/split', splitPublicoRoutes)
+
 app.use('/api/auth', authRoutes)
 app.use('/api', requireAuth, catalogRoutes)
+app.use('/api', requireAuth, divisionRoutes)
 app.use('/api', requireAuth, layoutRoutes)
 app.use('/api', requireAuth, shiftRoutes)
 app.use('/api', requireAuth, customerRoutes)
