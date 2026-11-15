@@ -146,6 +146,12 @@ usa hielo y el whisky no usa limón.
   evitaba — si en operación real trae problemas (admin ocupado, pedidos
   atascados), es decisión suya revertirlo,
   no algo para decidir en el código.
+- **Venta de mostrador (nov-2026):** para quien compra para llevar (un pan,
+  una gaseosa) sin ocupar mesa. Es una cuenta con `Order.tableId = null`;
+  puede haber varias abiertas a la vez y se retoman desde el mismo botón del
+  POS. Solo ADMIN y CAJERO la abren (la mesera no cobra). Lo que el cajero
+  agrega ahí entra directo como `ACTIVE`, sin pre-pedido: él mismo es quien
+  aprobaría. El agente offline no las sincroniza (su base exige mesa).
 - Al cobrar, las líneas en *listo* sin entregar se muestran y hay que resolverlas
   (entregar o anular con motivo). Nada queda en el limbo. (Pendiente: todavía
   no hay estados *listo*/*entregado* separados, solo pre-pedido → activo.)

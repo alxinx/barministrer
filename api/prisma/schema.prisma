@@ -1081,6 +1081,10 @@ model CustomerPayment {
 enum OrderStatus {
   OPEN
   CLOSED
+  /// Venta de mostrador vaciada sin cobrar: el cliente no se llevo nada.
+  /// No es factura ni venta (no tiene consecutivo ni pagos); sus productos
+  /// quedan VOIDED con motivo y autor, asi salen en las devoluciones del turno.
+  CANCELLED
 }
 
 enum OrderItemStatus {
@@ -1100,7 +1104,10 @@ enum OrderPaymentMethod {
 model Order {
   id         String      @id @default(uuid())
   tenantId   String
-  tableId    String
+  // Null = venta de mostrador: alguien que compra para llevar (un pan, una
+  // gaseosa) sin ocupar mesa. Asi no hay que abrir y liquidar una mesa que
+  // nadie esta usando. Puede haber varias abiertas a la vez.
+  tableId    String?
   shiftId    String? // turno en el que se abrio, para que el cierre de caja la pueda sumar
   customerId String? // a nombre de quien va la cuenta, si se asocio alguien
   status     OrderStatus @default(OPEN)
@@ -1127,7 +1134,7 @@ model Order {
   closedById String?
 
   tenant   Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  table    BarTable       @relation(fields: [tableId], references: [id])
+  table    BarTable?      @relation(fields: [tableId], references: [id])
   shift    Shift?         @relation(fields: [shiftId], references: [id])
   customer Customer?      @relation(fields: [customerId], references: [id])
   openedBy User           @relation("OrderOpenedBy", fields: [openedById], references: [id])

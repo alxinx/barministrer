@@ -42,6 +42,20 @@ const ORDER_INCLUDE = {
   },
 }
 
+// Nombre de la cuenta para textos (movimientos, fiados, conceptos): "mesa 07"
+// o "mostrador" si es una venta sin mesa (Order.tableId null).
+function etiquetaCuenta(order) {
+  return order.table ? `mesa ${order.table.number}` : 'mostrador'
+}
+
+// Al cerrar: la mesa queda libre y sus fusiones temporales se sueltan (la
+// fusion dura lo que dura la cuenta, nunca mas). Mostrador no tiene mesa.
+async function liberarMesa(tx, tableId) {
+  if (!tableId) return
+  await tx.barTable.update({ where: { id: tableId }, data: { status: 'AVAILABLE' } })
+  await tx.barTable.updateMany({ where: { groupId: tableId }, data: { groupId: null, status: 'AVAILABLE' } })
+}
+
 function total(order) {
   return order.items
     .filter((i) => i.status === 'ACTIVE')
@@ -195,12 +209,19 @@ orderRoutes.patch('/orders/:id/table', async (req, res) => {
 
   await prisma.$transaction([
     prisma.order.update({ where: { id: order.id }, data: { tableId: destino.id } }),
-    prisma.barTable.update({ where: { id: order.tableId }, data: { status: 'AVAILABLE' } }),
     prisma.barTable.update({ where: { id: destino.id }, data: { status: 'OCCUPIED' } }),
-    // Si la mesa de origen tenia satelites fusionados, se mudan con la
-    // cuenta: siguen apuntando a donde quedo la cuenta, no a donde ya no hay
-    // nada.
-    prisma.barTable.updateMany({ where: { groupId: order.tableId }, data: { groupId: destino.id } }),
+    // Una venta de mostrador (sin mesa) tambien se puede pasar a una mesa si
+    // el cliente se termina sentando; en ese caso no hay mesa de origen que
+    // soltar.
+    ...(order.tableId
+      ? [
+          prisma.barTable.update({ where: { id: order.tableId }, data: { status: 'AVAILABLE' } }),
+          // Si la mesa de origen tenia satelites fusionados, se mudan con la
+          // cuenta: siguen apuntando a donde quedo la cuenta, no a donde ya
+          // no hay nada.
+          prisma.barTable.updateMany({ where: { groupId: order.tableId }, data: { groupId: destino.id } }),
+        ]
+      : []),
   ])
 
   avisarTenant(req.auth.tenantId, 'mesas:actualizadas', {})
@@ -265,9 +286,9 @@ orderRoutes.get('/orders/pending', puedeGestionarPrePedidos, async (req, res) =>
       porOrden.set(it.orderId, {
         orderId: it.orderId,
         tableId: it.order.tableId,
-        tableNumber: it.order.table.number,
-        zoneId: it.order.table.zoneId,
-        zoneName: it.order.table.zone.name,
+        tableNumber: it.order.table?.number ?? 'Mostrador',
+        zoneId: it.order.table?.zoneId ?? null,
+        zoneName: it.order.table?.zone.name ?? '',
         since: it.orderedAt,
         meseras: new Set([it.createdBy?.name].filter(Boolean)),
       })
@@ -317,7 +338,24 @@ orderRoutes.get('/orders/:id/cost', puedeCerrar, async (req, res) => {
 // hay donde registrarla. Si la mesa ya tiene una cuenta abierta, se reutiliza
 // en vez de abrir otra: todo se va sumando a la misma hasta que se cobre.
 orderRoutes.post('/orders', async (req, res) => {
-  const { tableId: tableIdPedida } = req.body || {}
+  const { tableId: tableIdPedida, mostrador } = req.body || {}
+
+  // Venta de mostrador: cuenta sin mesa. Siempre nueva (dos clientes en el
+  // mostrador son dos cuentas) y solo para quien puede cobrar -- la mesera
+  // no cobra, asi que una venta para llevar suya quedaria colgada.
+  if (mostrador) {
+    if (!['ADMIN', 'CAJERO'].includes(req.auth.role)) {
+      return res.status(403).json({ error: 'Solo el cajero o el administrador hacen ventas de mostrador' })
+    }
+    const shift = await prisma.shift.findFirst({ where: { tenantId: req.auth.tenantId, status: 'OPEN' } })
+    if (!shift) return res.status(400).json({ error: 'No hay un turno abierto. Abre caja antes de vender.' })
+    const order = await prisma.order.create({
+      data: { tenantId: req.auth.tenantId, tableId: null, shiftId: shift.id, openedById: req.auth.userId },
+      include: ORDER_INCLUDE,
+    })
+    return res.status(201).json({ ...order, total: total(order) })
+  }
+
   if (!tableIdPedida) return res.status(400).json({ error: 'Elige una mesa' })
 
   const tablaPedida = await prisma.barTable.findFirst({ where: { id: tableIdPedida, tenantId: req.auth.tenantId } })
@@ -365,7 +403,11 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
     return res.status(400).json({ error: 'Agrega al menos un producto' })
   }
 
-  const status = req.auth.role === 'ADMIN' ? 'ACTIVE' : 'PENDING'
+  // En mostrador el cajero esta vendiendo y cobrando ahi mismo: no hay
+  // pre-pedido que aprobar (el pre-pedido existe para lo que anota la mesera).
+  const directo = req.auth.role === 'ADMIN' || (!order.tableId && req.auth.role === 'CAJERO')
+  const status = directo ? 'ACTIVE' : 'PENDING'
+  const notaVenta = order.tableId ? 'Venta directa (admin)' : 'Venta de mostrador'
   const data = []
   const porVariante = new Map() // solo se llena si queda ACTIVE: un pre-pedido todavia no llego a la barra
   const porInsumo = new Map()
@@ -426,12 +468,12 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
   // bloquea por falta de stock -- si queda en negativo, queda en negativo.
   await prisma.$transaction(async (tx) => {
     await tx.orderItem.createMany({ data })
-    await Promise.all(stockOpsPorVariante(tx, req.auth.tenantId, req.auth.userId, porVariante, 'SALE', 'Venta directa (admin)'))
+    await Promise.all(stockOpsPorVariante(tx, req.auth.tenantId, req.auth.userId, porVariante, 'SALE', notaVenta))
     await aplicarConsumoInsumos(tx, {
       tenantId: req.auth.tenantId,
       porInsumo,
       tipo: 'SALE',
-      note: 'Venta directa (admin)',
+      note: notaVenta,
       createdById: req.auth.userId,
     })
   })
@@ -444,9 +486,9 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
     avisarEncargados(req.auth.tenantId, 'pre-pedido:nuevo', {
       orderId: order.id,
       tableId: order.tableId,
-      tableNumber: order.table.number,
-      zoneId: order.table.zoneId,
-      zoneName: order.table.zone.name,
+      tableNumber: order.table?.number ?? 'Mostrador',
+      zoneId: order.table?.zoneId ?? null,
+      zoneName: order.table?.zone.name ?? '',
       since: new Date().toISOString(),
       meseras: [req.auth.name],
     })
@@ -683,6 +725,101 @@ orderRoutes.patch('/orders/:id/items/:itemId/void', async (req, res) => {
   res.json(updated)
 })
 
+// --- Vaciar venta de mostrador ---------------------------------------------
+// Vaciar una venta de mostrador: el cliente al final no se llevo nada.
+// Mismas reglas que devolver un producto (PATCH .../void): dentro del minuto
+// de gracia no pide nada; despues pide motivo, y al cajero ademas su PIN --
+// vaciar una venta ya registrada es anular plata, no un borrador. Los
+// productos quedan VOIDED (con rastro) y la cuenta CANCELLED: no es factura
+// ni cuenta como venta. Si nunca se agrego nada, la cuenta vacia se borra.
+orderRoutes.post('/orders/:id/vaciar', puedeCerrar, async (req, res) => {
+  const order = await prisma.order.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId },
+    include: { items: true },
+  })
+  if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })
+  if (order.tableId) return res.status(400).json({ error: 'Solo se puede vaciar una venta de mostrador' })
+  if (order.status !== 'OPEN') return res.status(400).json({ error: 'Esta venta ya estaba cerrada' })
+
+  const activos = order.items.filter((i) => i.status === 'ACTIVE')
+  const yaDevueltos = order.items.some((i) => i.status === 'VOIDED')
+
+  if (!activos.length && !yaDevueltos) {
+    await prisma.$transaction([
+      prisma.orderItem.deleteMany({ where: { orderId: order.id } }),
+      prisma.order.delete({ where: { id: order.id } }),
+    ])
+    return res.json({ vaciada: true })
+  }
+
+  const { pin, reason, confirmaSinPreparar } = req.body || {}
+  const dentroDeGracia = activos.every((i) => Date.now() - new Date(i.orderedAt).getTime() < GRACIA_DEVOLUCION_MS)
+  let autorId = req.auth.userId
+  if (!dentroDeGracia) {
+    if (!reason?.trim()) return res.status(400).json({ error: 'Explica por que se vacia la venta' })
+    if (req.auth.role !== 'ADMIN') {
+      if (await pinLimitExcedido(req, res)) return
+      const propio = await verificarPinPropio(req.auth.tenantId, req.auth.userId, pin)
+      if (!propio) return pinIncorrecto(req, res)
+      autorId = propio.id
+    }
+  }
+  const motivo = reason?.trim() || 'No se llevaron nada (dentro del minuto de gracia)'
+
+  // Reposicion igual que una devolucion: sellados siempre; un preparado
+  // solo si su receta es recuperable, si va dentro del minuto de gracia, o
+  // si quien vacia confirma que no se alcanzo a preparar (queda su autoria y
+  // el motivo, igual que en PATCH .../void -- ver su comentario largo).
+  const porVariante = new Map()
+  const porInsumo = new Map()
+  const repuestosPorItem = new Map()
+  for (const it of activos) {
+    if (it.variantId) {
+      porVariante.set(it.variantId, (porVariante.get(it.variantId) || 0) + it.qty)
+      continue
+    }
+    if (!it.productId) continue
+    const recipe = await prisma.recipe.findUnique({
+      where: { productId: it.productId },
+      select: { ingredientesRecuperables: true },
+    })
+    const repone = Boolean(recipe?.ingredientesRecuperables) || dentroDeGracia || Boolean(confirmaSinPreparar)
+    repuestosPorItem.set(it.id, repone)
+    if (repone) await sumarIngredientesPorUnidad(porVariante, porInsumo, it.productId, it.qty)
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.orderItem.deleteMany({ where: { orderId: order.id, status: 'PENDING' } })
+    for (const it of activos) {
+      await tx.orderItem.update({
+        where: { id: it.id },
+        data: {
+          status: 'VOIDED',
+          voidedAt: new Date(),
+          voidReason: motivo,
+          voidedById: autorId,
+          ingredientesRepuestos: repuestosPorItem.has(it.id) ? repuestosPorItem.get(it.id) : null,
+        },
+      })
+    }
+    await Promise.all(stockOpsPorVariante(tx, req.auth.tenantId, autorId, porVariante, 'VOID_RESTORE', `Mostrador vaciado: ${motivo}`))
+    await aplicarConsumoInsumos(tx, {
+      tenantId: req.auth.tenantId,
+      porInsumo,
+      tipo: 'SALE_VOID',
+      note: `Mostrador vaciado: ${motivo}`,
+      createdById: autorId,
+    })
+    await tx.order.update({
+      where: { id: order.id },
+      data: { status: 'CANCELLED', closedAt: new Date(), closedById: autorId },
+    })
+  })
+  avisarTenant(req.auth.tenantId, 'inventario:actualizado', {})
+  if (order.shiftId) avisarTenant(req.auth.tenantId, 'turno:actualizado', { shiftId: order.shiftId })
+  res.json({ vaciada: true })
+})
+
 // --- Cerrar cuenta (cobrar) --------------------------------------------------
 // Dos caminos: pago real (uno o varios medios, con cambio si es en efectivo)
 // o cortesia (no cobra nada, pero queda como un gasto del turno con motivo).
@@ -760,10 +897,7 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
           authorizedById: encargado.id,
         },
       })
-      await tx.barTable.update({ where: { id: order.tableId }, data: { status: 'AVAILABLE' } })
-      // Si esta cuenta tenia mesas fusionadas temporalmente, se sueltan solas
-      // aqui: la fusion dura lo que dura la cuenta, nunca mas.
-      await tx.barTable.updateMany({ where: { groupId: order.tableId }, data: { groupId: null, status: 'AVAILABLE' } })
+      await liberarMesa(tx, order.tableId)
     })
   } else {
     if (!Array.isArray(payments) || !payments.length) {
@@ -918,18 +1052,15 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
               tipo: 'INGRESO',
               valor: amount,
               concepto: referencia
-                ? `Venta mesa ${order.table.number} · Comprobante ${referencia}`
-                : `Venta mesa ${order.table.number}`,
+                ? `Venta ${etiquetaCuenta(order)} · Comprobante ${referencia}`
+                : `Venta ${etiquetaCuenta(order)}`,
               createdById: req.auth.userId,
               orderPaymentId: orderPayment.id,
             },
           })
         }
       }
-      await tx.barTable.update({ where: { id: order.tableId }, data: { status: 'AVAILABLE' } })
-      // Si esta cuenta tenia mesas fusionadas temporalmente, se sueltan solas
-      // aqui: la fusion dura lo que dura la cuenta, nunca mas.
-      await tx.barTable.updateMany({ where: { groupId: order.tableId }, data: { groupId: null, status: 'AVAILABLE' } })
+      await liberarMesa(tx, order.tableId)
       if (montoCredito > 0) {
         await tx.customerCharge.create({
           data: {
@@ -937,7 +1068,7 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
             customerId: order.customer.id,
             orderId: order.id,
             amount: montoCredito,
-            description: `Fiado - mesa ${order.table.number}`,
+            description: `Fiado - ${etiquetaCuenta(order)}`,
             createdById: req.auth.userId,
             authorizedById: creditoEncargadoId,
           },

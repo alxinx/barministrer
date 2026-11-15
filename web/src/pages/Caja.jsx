@@ -19,6 +19,7 @@ import TirillaTurnoModal from '../components/TirillaTurnoModal'
 import { parseISOLocal } from '../lib/fechas'
 import { METHODS, esperadoPorMetodo } from '../lib/paymentMethods'
 import { useRecargaEnVivo, AREAS_DINERO } from '../hooks/useRecargaEnVivo'
+import { etiquetaCuenta } from '../lib/mesa'
 
 const PERIODOS = [
   { key: 'hoy', label: 'Hoy' },
@@ -687,8 +688,8 @@ export default function Caja() {
         <>
           <div className="fixed top-4 inset-x-0 z-[55] flex justify-center pointer-events-none">
             <span className="bg-night border border-amber/40 text-amber text-xs font-semibold px-3 py-1.5 rounded-pill shadow-lg">
-              Cerrando cuentas abiertas · {totalCola - colaCuentas.length + 1} de {totalCola} · mesa{' '}
-              {colaCuentas[0].table?.number}
+              Cerrando cuentas abiertas · {totalCola - colaCuentas.length + 1} de {totalCola} ·{' '}
+              {etiquetaCuenta(colaCuentas[0]).toLowerCase()}
             </span>
           </div>
           <CerrarCuentaModal
@@ -698,7 +699,7 @@ export default function Caja() {
             customer={colaCuentas[0].customer}
             saldoCliente={0}
             puedeDescuento={isAdmin || (session?.user.role === 'CAJERO' && session?.tenant.cajeroAplicaDescuentos)}
-            tableLabel={`Mesa ${colaCuentas[0].table?.number}`}
+            tableLabel={etiquetaCuenta(colaCuentas[0])}
             items={colaCuentas[0].items}
             tenant={session?.tenant}
             onClose={() => setColaCuentas(null)}

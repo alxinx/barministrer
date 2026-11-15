@@ -9,6 +9,7 @@ import PinField from '../components/PinField'
 import { NuevaCompraModal } from './Compras'
 import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
+import { etiquetaCuenta } from '../lib/mesa'
 
 const CLAVE_VISTA = 'licorplus:inventarioVista'
 const FILAS_POR_PAGINA = 20
@@ -1227,7 +1228,7 @@ function HistorialFichaVentas({ item, historial, rotacion, semanas, hayMas, carg
                     <td className="px-3 py-2.5 whitespace-nowrap">{formatFechaHora(venta.order.closedAt)}</td>
                     <td className="px-3 py-2.5">#{venta.order.invoiceNumber ?? venta.order.id.slice(0, 8)}</td>
                     <td className="px-3 py-2.5 tabular-nums">{venta.qty} {item.unit}</td>
-                    <td className="px-3 py-2.5">{`Mesa ${venta.order.table.number} · ${venta.order.openedBy.name}`}</td>
+                    <td className="px-3 py-2.5">{`${etiquetaCuenta(venta.order)} · ${venta.order.openedBy.name}`}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums">{money(total)}</td>
                     <td className="px-3 py-2.5">{pago}</td>
                   </tr>

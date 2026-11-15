@@ -210,12 +210,14 @@ agentRoutes.get('/sync', agentAuth, async (req, res) => {
       prisma.shift.findMany({ where: { tenantId, status: 'OPEN' } }),
 
       // Cuentas abiertas al momento del sync: el daemon las retoma.
-      prisma.order.findMany({ where: { tenantId, status: 'OPEN' } }),
+      // Sin ventas de mostrador (tableId null): la base local del agente exige
+      // mesa en cada cuenta, y una venta para llevar se cobra en el momento.
+      prisma.order.findMany({ where: { tenantId, status: 'OPEN', tableId: { not: null } } }),
 
       // Items de cuentas abiertas (todos los estados, no solo ACTIVE, para
       // mostrar el historial completo de la mesa -- igual que hace el frontend).
       prisma.orderItem.findMany({
-        where: { tenantId, order: { status: 'OPEN' } },
+        where: { tenantId, order: { status: 'OPEN', tableId: { not: null } } },
       }),
     ])
 

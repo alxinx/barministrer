@@ -95,7 +95,7 @@ export default function TurnoDetalle() {
     sales.tickets === 0
       ? 'Sin cuentas cerradas'
       : sales.tickets === 1
-        ? `1 cuenta cerrada${facturas[0] ? ` (Mesa ${String(facturas[0].tableNumber).padStart(2, '0')})` : ''}`
+        ? `1 cuenta cerrada${facturas[0] ? ` (${facturas[0].tableNumber == null ? 'Mostrador' : `Mesa ${String(facturas[0].tableNumber).padStart(2, '0')}`})` : ''}`
         : `${sales.tickets} cuentas cerradas`
 
   return (

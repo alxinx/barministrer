@@ -504,16 +504,7 @@ export default function CerrarCuentaModal({
               : `Sobran ${money(-restante)} asignados`}
       </p>
 
-      {!splitOpen ? (
-        <button
-          type="button"
-          onClick={() => setSplitOpen(true)}
-          className="text-xs font-semibold text-muted hover:text-ink flex items-center gap-1.5"
-        >
-          <Icon.users width={14} height={14} />
-          Dividir el comprobante entre varias personas
-        </button>
-      ) : (
+      {splitOpen && (
         <div className="bg-raised border border-edge rounded-xl p-3 space-y-2">
           <div className="flex items-center justify-between">
             <label className="label mb-0">Dividir el comprobante entre</label>
@@ -608,6 +599,36 @@ export default function CerrarCuentaModal({
             Para fiarle de todos modos, hace falta el PIN de un encargado (no se puede usar el código recordado).
           </p>
         )}
+
+        {/* Dividir cuenta: a la vista apenas abre el modal, grande, para que
+            nadie tenga que buscarlo cuando la mesa pide pagar por separado. */}
+        <button
+          type="button"
+          onClick={() => {
+            // Abrir ya en 2: dividir entre 1 no es dividir.
+            setSplitCount(splitOpen ? 1 : 2)
+            setSplitOpen(!splitOpen)
+          }}
+          aria-pressed={splitOpen}
+          className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border-2 text-left transition-colors ${
+            splitOpen ? 'border-amber bg-amber/15' : 'border-dashed border-amber/60 bg-amber/5 hover:bg-amber/10 hover:border-amber'
+          }`}
+        >
+          <span className="w-11 h-11 rounded-xl bg-amber text-night grid place-items-center shrink-0">
+            <Icon.users width={22} height={22} />
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block text-base font-bold text-amberText">Dividir cuenta</span>
+            <span className="block text-xs text-muted">
+              {splitOpen ? 'Toca de nuevo para quitar la división' : 'Pagar entre varias personas'}
+            </span>
+          </span>
+          <Icon.chevronDown
+            width={18}
+            height={18}
+            className={`shrink-0 text-amberText transition-transform ${splitOpen ? 'rotate-180' : ''}`}
+          />
+        </button>
 
         {/* En movil/resoluciones bajas, una sola columna de arriba hacia
             abajo. Desde 800px, dos columnas: medios de pago a la izquierda,

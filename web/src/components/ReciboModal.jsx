@@ -5,6 +5,7 @@ import { construirTicketRaster } from '../lib/ticketRaster'
 import { imprimirSilencioso, abrirCajon } from '../lib/printer'
 import ReciboEncabezado from './ReciboEncabezado'
 import ReciboPie from './ReciboPie'
+import { etiquetaCuenta } from '../lib/mesa'
 
 const METHOD_LABEL = {
   EFECTIVO: 'Efectivo',
@@ -48,7 +49,7 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
       { texto: (tenant?.legalName || tenant?.name || 'Barminister').toUpperCase(), centro: true, negrita: true },
     ]
     if (order.invoiceNumber) l.push({ texto: `Factura #${String(order.invoiceNumber).padStart(4, '0')}`, centro: true })
-    l.push({ cols: [`Mesa ${order.table?.number}`, mesero || ''] })
+    l.push({ cols: [etiquetaCuenta(order), mesero || ''] })
     l.push({
       texto: new Date(order.closedAt).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' }),
       centro: true,
@@ -136,7 +137,7 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
     const lineas = [
       `*${tenant?.legalName || tenant?.name || 'Barminister'}*`,
       ...(order.invoiceNumber ? [`Factura #${String(order.invoiceNumber).padStart(4, '0')}`] : []),
-      `Mesa ${order.table?.number}`,
+      etiquetaCuenta(order),
       '',
       ...items.map(
         (it) => `${it.qty} x ${it.name}${it.variantName ? ` · ${it.variantName}` : ''} - ${money(Number(it.price) * it.qty)}`
@@ -176,7 +177,7 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
             <p>{new Date(order.closedAt).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' })}</p>
           </div>
           <div className="flex justify-between mt-1">
-            <span>Mesa {order.table?.number}</span>
+            <span>{etiquetaCuenta(order)}</span>
             {mesero && <span>{mesero}</span>}
           </div>
 

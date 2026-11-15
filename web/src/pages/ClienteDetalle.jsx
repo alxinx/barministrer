@@ -12,6 +12,7 @@ import MoneyInput from '../components/MoneyInput'
 import { METHODS, METHOD_LABEL, conCuentasPago } from '../lib/paymentMethods'
 import { useCuentasPago } from '../hooks/useCuentasPago'
 import { useRecargaEnVivo } from '../hooks/useRecargaEnVivo'
+import { etiquetaCuenta } from '../lib/mesa'
 
 export default function ClienteDetalle() {
   const { id } = useParams()
@@ -242,7 +243,7 @@ export default function ClienteDetalle() {
                     {h.tipo === 'cargo' ? h.description : h.note || 'Abono'}
                     {h.tipo === 'cargo' && h.order && (
                       <span className="text-[10px] font-bold text-muted border border-edge rounded-pill px-1.5 py-0.5 shrink-0">
-                        Mesa {h.order.table.number}
+                        {etiquetaCuenta(h.order)}
                       </span>
                     )}
                     {h.tipo === 'pago' && h.method && (
@@ -268,7 +269,7 @@ export default function ClienteDetalle() {
                       e.stopPropagation()
                       verFactura(h.order.id)
                     }}
-                    aria-label={`Ver factura de la mesa ${h.order.table.number}`}
+                    aria-label={`Ver factura de ${etiquetaCuenta(h.order).toLowerCase()}`}
                     className="w-9 h-9 rounded-lg bg-raised border border-edge grid place-items-center text-muted hover:text-amberText hover:border-amber/40 transition-colors shrink-0"
                   >
                     <Icon.receipt width={16} height={16} />

@@ -11,6 +11,7 @@ import CerrarCuentaModal from '../components/CerrarCuentaModal'
 import DevolverModal from '../components/DevolverModal'
 import ConfirmModal from '../components/ConfirmModal'
 import VincularClienteModal from '../components/VincularClienteModal'
+import VaciarMostradorModal from '../components/VaciarMostradorModal'
 import TableContextMenu from '../components/TableContextMenu'
 import TrasladarMesaModal from '../components/TrasladarMesaModal'
 import HistorialMesaModal from '../components/HistorialMesaModal'
@@ -89,6 +90,10 @@ export default function NuevaVenta() {
   // como manda la UI: el numero de mesa es el heroe.
   const panelRef = useRef(null)
   const [panelCompacto, setPanelCompacto] = useState(false)
+  // Ventas de mostrador que quedaron abiertas sin cobrar (ej. el cliente fue
+  // a buscar plata): se pueden retomar desde el boton de mostrador.
+  const [mostradorAbiertas, setMostradorAbiertas] = useState([])
+  const [vaciando, setVaciando] = useState(false)
   useEffect(() => {
     const el = panelRef.current
     if (!el) return
@@ -115,6 +120,15 @@ export default function NuevaVenta() {
   // compra o merma, de este equipo o de otro: se vuelve a pedir al servidor.
   useRecargaEnVivo(() => api('/products').then(setProducts), { areas: AREAS_MERCANCIA })
 
+  function cargarMostrador() {
+    if (!['ADMIN', 'CAJERO'].includes(session?.user.role)) return
+    api('/orders/open')
+      .then((abiertas) => setMostradorAbiertas(abiertas.filter((o) => !o.tableId)))
+      .catch(() => {})
+  }
+  useEffect(cargarMostrador, [session?.user.role])
+  useRecargaEnVivo(cargarMostrador, { areas: ['orders', 'shifts'], activo: ['ADMIN', 'CAJERO'].includes(session?.user.role) })
+
   // El numerito de "ocupadas" sobre cada zona es de todo el equipo, no solo
   // de quien lo mira: si otra persona abre o cierra una mesa desde su propio
   // celular, esto se entera por socket en vez de obligar a refrescar la
@@ -134,7 +148,9 @@ export default function NuevaVenta() {
   // Busca la zona de la mesa por su zoneId, no por la pestana activa: al
   // liquidar desde el menu contextual la mesa puede ser de otra zona distinta
   // a la que se esta viendo.
-  const tableLabel = table
+  const tableLabel = table?.mostrador
+    ? 'Mostrador'
+    : table
     ? `Mesa ${table.number}${zones.find((z) => z.id === table.zoneId)?.name ? ` · ${zones.find((z) => z.id === table.zoneId).name}` : ''}`
     : ''
 
@@ -182,7 +198,10 @@ export default function NuevaVenta() {
   // anterior no tiene por que seguir filtrando la de esta.
   useEffect(() => {
     setSearch('')
-    if (table) api(`/orders/by-table/${table.id}`).then(setOrder)
+    if (table?.mostrador) {
+      if (table.orderId) api(`/orders/${table.orderId}`).then(setOrder)
+      else setOrder(null)
+    } else if (table) api(`/orders/by-table/${table.id}`).then(setOrder)
     else setOrder(null)
   }, [table?.id])
 
@@ -363,7 +382,7 @@ export default function NuevaVenta() {
       try {
         let actual = ordenRef.current
         if (!actual) {
-          actual = await api('/orders', { method: 'POST', body: { tableId: mesaId } })
+          actual = await crearCuenta(tableRef.current)
           ordenRef.current = actual
           setOrder(actual)
         }
@@ -422,6 +441,39 @@ export default function NuevaVenta() {
     }
   }
 
+  // Abre la cuenta de la mesa elegida, o una venta de mostrador nueva (sin
+  // mesa). La de mostrador queda anotada en el contexto para que, si el
+  // cajero se va a otra mesa y vuelve, se retome esa misma cuenta.
+  async function crearCuenta(contexto) {
+    if (!contexto.mostrador) return api('/orders', { method: 'POST', body: { tableId: contexto.id } })
+    const nueva = await api('/orders', { method: 'POST', body: { mostrador: true } })
+    setTable((prev) => (prev?.id === contexto.id ? { ...prev, orderId: nueva.id } : prev))
+    cargarMostrador()
+    return nueva
+  }
+
+  // Cada clic es un cliente distinto: un contexto nuevo, sin cuenta hasta
+  // que se toque el primer producto (asi un clic por error no deja una
+  // cuenta vacia abierta).
+  function abrirMostrador(orderId = null) {
+    setTable({
+      id: orderId ? `mostrador-${orderId}` : `mostrador-nueva-${Date.now()}`,
+      mostrador: true,
+      number: 'Mostrador',
+      status: 'OCCUPIED',
+      orderId,
+    })
+  }
+
+  // Vaciar deja la venta de mostrador sin efecto (los productos vuelven al
+  // inventario): se cierra el panel como al cobrar, pero sin tirilla.
+  function vaciarMostrador() {
+    setVaciando(false)
+    setOrder(null)
+    setTable(null)
+    cargarMostrador()
+  }
+
   async function cerrarCuenta(payload) {
     const cerrada = await api(`/orders/${order.id}/close`, { method: 'POST', body: payload })
     setCerrando(false)
@@ -429,6 +481,7 @@ export default function NuevaVenta() {
     setOrder(null)
     setTable(null)
     recargarZonas()
+    cargarMostrador()
   }
 
   // Doble clic en la tarjeta de la mesa: si todavia no hay cuenta abierta, se
@@ -439,7 +492,7 @@ export default function NuevaVenta() {
     const tableIdAlAbrir = table.id
     if (!order) {
       try {
-        const nueva = await api('/orders', { method: 'POST', body: { tableId: table.id } })
+        const nueva = await crearCuenta(table)
         recargarZonas()
         // Si mientras se creaba la cuenta el usuario ya selecciono otra mesa,
         // no le metemos encima el estado ni el modal de la mesa anterior.
@@ -734,6 +787,14 @@ export default function NuevaVenta() {
                 </button>
               )
             })}
+            {puedeCobrar && (
+              <BotonMostrador
+                activo={Boolean(table?.mostrador)}
+                abiertas={mostradorAbiertas}
+                onNueva={() => abrirMostrador()}
+                onRetomar={(o) => abrirMostrador(o.id)}
+              />
+            )}
           </div>
 
           <FloorPlan
@@ -851,7 +912,10 @@ export default function NuevaVenta() {
 
           {!table && (
             <div className="card p-4">
-              <p className="text-sm text-muted">Toca una mesa del plano para abrir su cuenta.</p>
+              <p className="text-sm text-muted">
+                Toca una mesa del plano para abrir su cuenta
+                {puedeCobrar ? ', o usa “Venta de mostrador” si es para llevar.' : '.'}
+              </p>
             </div>
           )}
 
@@ -886,7 +950,7 @@ export default function NuevaVenta() {
             <div className="flex items-baseline justify-between gap-3 mb-3">
               <div className="min-w-0">
                 <h2 className="font-semibold flex items-center gap-2 truncate">
-                  Cuenta de la mesa
+                  {table.mostrador ? 'Venta de mostrador' : 'Cuenta de la mesa'}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -928,17 +992,30 @@ export default function NuevaVenta() {
                     </p>
                   ) : (
                     <p className="text-xs text-muted mt-0.5">
-                      {table.seats} puestos · Doble clic para asociar un cliente
+                      {table.mostrador
+                        ? 'Para llevar, sin ocupar mesa'
+                        : `${table.seats} puestos · Doble clic para asociar un cliente`}
                     </p>
                   ))}
               </div>
-              <span
-                className={`font-extrabold text-amberText transition-all duration-200 shrink-0 ${
-                  panelCompacto ? 'text-xl' : 'text-mesa'
-                }`}
-              >
-                {table.number}
-              </span>
+              {table.mostrador ? (
+                <span
+                  className={`rounded-xl bg-amber/15 text-amberText grid place-items-center shrink-0 transition-all duration-200 ${
+                    panelCompacto ? 'w-8 h-8' : 'w-14 h-14'
+                  }`}
+                  aria-hidden="true"
+                >
+                  <Icon.receipt width={panelCompacto ? 16 : 28} height={panelCompacto ? 16 : 28} />
+                </span>
+              ) : (
+                <span
+                  className={`font-extrabold text-amberText transition-all duration-200 shrink-0 ${
+                    panelCompacto ? 'text-xl' : 'text-mesa'
+                  }`}
+                >
+                  {table.number}
+                </span>
+              )}
             </div>
 
             {order?.customer && (
@@ -1095,6 +1172,18 @@ export default function NuevaVenta() {
                 <span className="text-ocupada font-semibold ml-1">{money(order.total)}</span>
               </button>
             )}
+            {table.mostrador && order && (
+              // Para cuando el cliente al final no se lleva nada: deja la
+              // venta sin efecto en vez de cobrarla en cero o dejarla abierta.
+              <button
+                type="button"
+                onClick={() => setVaciando(true)}
+                className="btn-ghost h-11 w-full mt-2 text-muted hover:text-ocupada"
+              >
+                <Icon.trash width={16} height={16} />
+                Vaciar venta
+              </button>
+            )}
           </div>
 
           <div className="card p-4">
@@ -1248,6 +1337,15 @@ export default function NuevaVenta() {
         />
       )}
 
+      {vaciando && order && (
+        <VaciarMostradorModal
+          order={order}
+          role={session?.user.role}
+          onCancel={() => setVaciando(false)}
+          onVaciada={vaciarMostrador}
+        />
+      )}
+
       {recibo && (
         <ReciboModal
           order={recibo.order}
@@ -1263,6 +1361,98 @@ export default function NuevaVenta() {
 // Miniatura de un item ya en el pedido (pendiente o enviado): la foto real
 // del producto si existe, o las iniciales si no. El item congelado no
 // guarda el color de la categoria, asi que el respaldo es neutro.
+// Venta de mostrador: vender para llevar sin ocupar una mesa. Grande y a la
+// vista junto a las zonas. Si quedaron ventas de mostrador abiertas sin
+// cobrar, despliega la lista para retomarlas en vez de abrir otra.
+function BotonMostrador({ activo, abiertas, onNueva, onRetomar }) {
+  const [abierto, setAbierto] = useState(false)
+  const ref = useRef(null)
+
+  useEffect(() => {
+    if (!abierto) return
+    const fuera = (e) => {
+      if (!ref.current?.contains(e.target)) setAbierto(false)
+    }
+    const esc = (e) => e.key === 'Escape' && setAbierto(false)
+    document.addEventListener('mousedown', fuera)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', fuera)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [abierto])
+
+  function alTocar() {
+    if (abiertas.length === 0) onNueva()
+    else setAbierto((v) => !v)
+  }
+
+  return (
+    <div ref={ref} className="relative ml-auto">
+      <button
+        type="button"
+        onClick={alTocar}
+        aria-expanded={abiertas.length > 0 ? abierto : undefined}
+        className={`relative flex items-center gap-2 h-11 px-4 rounded-xl text-sm font-bold border-2 transition-colors ${
+          activo
+            ? 'bg-amber text-night border-amber'
+            : 'bg-amber/10 text-amberText border-amber/60 hover:bg-amber/20 hover:border-amber'
+        }`}
+      >
+        <Icon.receipt width={18} height={18} />
+        Venta de mostrador
+        {abiertas.length > 0 && (
+          <span
+            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-ocupada text-white
+                       text-[10px] font-bold grid place-items-center border-2 border-night"
+            aria-label={`${abiertas.length} sin cobrar`}
+          >
+            {abiertas.length}
+          </span>
+        )}
+      </button>
+
+      {abierto && (
+        <div className="absolute right-0 top-full mt-2 z-30 w-72 card p-2 shadow-2xl space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setAbierto(false)
+              onNueva()
+            }}
+            className="w-full flex items-center gap-2 h-11 px-3 rounded-xl bg-amber text-night text-sm font-bold"
+          >
+            <Icon.plus width={16} height={16} />
+            Nueva venta de mostrador
+          </button>
+          <p className="px-2 pt-2 pb-1 text-[11px] font-semibold text-muted uppercase tracking-wider">Sin cobrar</p>
+          {abiertas.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => {
+                setAbierto(false)
+                onRetomar(o)
+              }}
+              className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-sm hover:bg-raised text-left"
+            >
+              <span className="min-w-0">
+                <span className="block font-medium truncate">
+                  {o.customer ? `${o.customer.firstName} ${o.customer.lastName || ''}`.trim() : 'Mostrador'}
+                </span>
+                <span className="block text-xs text-muted">
+                  {formatHora(o.openedAt)} · {o.openedBy?.name}
+                </span>
+              </span>
+              <span className="font-semibold text-amberText shrink-0">{money(o.total)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ItemThumb({ item }) {
   return (
     <span className="w-9 h-9 rounded-lg shrink-0 grid place-items-center overflow-hidden bg-raised border border-edge text-[11px] font-bold text-muted">

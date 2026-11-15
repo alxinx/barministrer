@@ -19,7 +19,7 @@ export default function FacturasDelDia({ facturas, onVer, titulo = 'Facturas de 
   const visibles = useMemo(() => {
     const term = filtroMesa.trim()
     if (!term) return facturas
-    return facturas.filter((f) => String(f.tableNumber).includes(term))
+    return facturas.filter((f) => String(f.tableNumber ?? 'mostrador').includes(term))
   }, [facturas, filtroMesa])
 
   // Si el filtro deja menos paginas de las que habia, la pagina guardada
@@ -62,8 +62,15 @@ export default function FacturasDelDia({ facturas, onVer, titulo = 'Facturas de 
           <div key={f.id} className="flex items-center gap-3 py-3 border-b border-edge/60 last:border-0">
             <span className="w-11 h-11 rounded-xl bg-raised border border-edge grid place-items-center shrink-0 leading-none">
               <span className="text-center">
-                <span className="block text-[8px] font-bold text-muted tracking-wider">MESA</span>
-                <span className="block text-base font-bold">{String(f.tableNumber).padStart(2, '0')}</span>
+                {f.tableNumber == null ? (
+                  // Venta de mostrador: no hay numero de mesa que mostrar.
+                  <span className="block text-[9px] font-bold text-muted tracking-wider">MOSTR.</span>
+                ) : (
+                  <>
+                    <span className="block text-[8px] font-bold text-muted tracking-wider">MESA</span>
+                    <span className="block text-base font-bold">{String(f.tableNumber).padStart(2, '0')}</span>
+                  </>
+                )}
               </span>
             </span>
             <div className="min-w-0 flex-1">
@@ -110,7 +117,7 @@ export default function FacturasDelDia({ facturas, onVer, titulo = 'Facturas de 
             <button
               type="button"
               onClick={() => onVer(f.id)}
-              aria-label={`Ver factura de la mesa ${f.tableNumber}`}
+              aria-label={f.tableNumber == null ? 'Ver factura de mostrador' : `Ver factura de la mesa ${f.tableNumber}`}
               className="w-9 h-9 rounded-lg bg-raised border border-edge grid place-items-center text-muted hover:text-amberText hover:border-amber/40 transition-colors shrink-0"
             >
               <Icon.receipt width={17} height={17} />

@@ -179,7 +179,7 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
       hora: o.closedAt,
       tipo: 'VENTA',
       ...datosTurno(o.shiftId),
-      descripcion: `Mesa ${o.table.number}`,
+      descripcion: o.table ? `Mesa ${o.table.number}` : 'Mostrador',
       detalle: detalle || 'Sin productos',
       metodo: metodos.length ? metodos.join(' + ') : 'Crédito',
       monto,
@@ -226,7 +226,7 @@ async function facturasDelTurno(tenantId, shiftId) {
     const metodos = [...new Set(o.payments.map((p) => p.method))]
     return {
       id: o.id,
-      tableNumber: o.table.number,
+      tableNumber: o.table?.number ?? null,
       closedAt: o.closedAt,
       isCourtesy: o.isCourtesy,
       invoiceNumber: o.invoiceNumber,
