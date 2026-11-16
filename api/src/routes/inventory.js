@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/permissions.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPinPropio } from '../lib/pin.js'
 import { recalcularCostoPonderadoInsumo } from '../lib/costeo.js'
+import { esCantidadEnMedios } from '../lib/unidades.js'
 import { avisarTenant } from '../lib/realtime.js'
 import { calcularRotacionSemanal, rangoSemanasCompletas } from '../lib/rotacion.js'
 
@@ -23,17 +24,24 @@ function despuesDe(movimiento) {
   }
 }
 
-function leerDatosAjuste(req, res) {
+// Una presentacion sellada se cuenta en unidades enteras; un insumo admite
+// medias unidades (quedan 7 y media galletas), igual que sus recetas.
+function leerDatosAjuste(req, res, { permiteMedios = false } = {}) {
   const { stock, reason, pin } = req.body || {}
   const stockFinal = Number(stock)
+  const formaValida = permiteMedios ? esCantidadEnMedios(stockFinal) : Number.isSafeInteger(stockFinal)
   const conteoValido =
     (typeof stock === 'number' || typeof stock === 'string') &&
     String(stock).trim() !== '' &&
-    Number.isSafeInteger(stockFinal) &&
+    formaValida &&
     stockFinal >= 0 &&
     stockFinal <= 2147483647
   if (!conteoValido) {
-    res.status(400).json({ error: 'El conteo físico debe ser un número entero igual o mayor a cero' })
+    res.status(400).json({
+      error: permiteMedios
+        ? 'El conteo físico va en unidades o medias unidades (ej. 7 o 7.5), igual o mayor a cero'
+        : 'El conteo físico debe ser un número entero igual o mayor a cero',
+    })
     return null
   }
   if (typeof reason !== 'string' || !reason.trim()) {
@@ -411,7 +419,7 @@ inventoryRoutes.post('/inventory/adjustments/variant/:id', soloAdminReal, async 
 })
 
 inventoryRoutes.post('/inventory/adjustments/insumo/:id', soloAdminReal, async (req, res) => {
-  const datos = leerDatosAjuste(req, res)
+  const datos = leerDatosAjuste(req, res, { permiteMedios: true })
   if (!datos) return
   if (!(await validarPinDeAjuste(req, res, datos.pin))) return
 

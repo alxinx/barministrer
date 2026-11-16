@@ -4,7 +4,7 @@ import { api, money } from '../lib/api'
 import { getCategories, invalidateCategories } from '../lib/categoriesStore'
 import { categoryTree, flattenCategories } from '../lib/categories'
 import { resizeProductImage } from '../lib/image'
-import { unidadesDisponibles } from '../lib/recetas'
+import { esCantidadEnMedios, unidadesDisponibles } from '../lib/recetas'
 import { useAuth } from '../context/AuthContext'
 import AvisoFacturasVinculadas from '../components/AvisoFacturasVinculadas'
 import { Icon } from '../components/Icons'
@@ -613,6 +613,9 @@ function RecetaEditor({
     // no dos. Un cóctel o un cubetazo usan el mismo mecanismo con mas lineas.
     if (items.length < 1) return 'La receta necesita al menos un ingrediente'
     if (items.some((it) => !it.qty || Number(it.qty) <= 0)) return 'Ningún ingrediente puede tener cantidad cero o negativa'
+    if (items.some((it) => !esCantidadEnMedios(it.qty))) {
+      return 'Las cantidades van en unidades o medias unidades (ej. 0.5, 1, 2.5)'
+    }
     return ''
   }
 
@@ -1136,7 +1139,10 @@ function RecetaEditor({
                           <div className="flex items-center gap-1.5">
                             <input
                               type="number"
-                              min="1"
+                              min="0.5"
+                              step="0.5"
+                              inputMode="decimal"
+                              aria-label={`Cantidad de ${it.insumo.name}`}
                               className="field h-8 w-20"
                               value={it.qty}
                               onChange={(e) => setQty(it.insumo.id, e.target.value)}

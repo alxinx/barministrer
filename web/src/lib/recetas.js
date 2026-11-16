@@ -12,3 +12,11 @@ export function unidadesDisponibles(recipeItems) {
     ...conStock.map((i) => Math.floor((Number(i.variantId ? i.variant?.stock : i.insumo?.stock) || 0) / i.qty))
   )
 }
+
+// Espejo de esCantidadEnMedios (api/src/lib/unidades.js): un insumo va en
+// unidades o medias unidades (0.5, 1, 2.5), nunca 0.3. Quien valida de verdad
+// es el servidor; esto solo avisa antes de enviar.
+export function esCantidadEnMedios(valor) {
+  const n = Number(valor)
+  return Number.isFinite(n) && Number.isInteger(n * 2)
+}

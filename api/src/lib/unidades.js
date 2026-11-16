@@ -55,3 +55,14 @@ export function sinConversionFija(codigoCompra, codigoInventario) {
   if (compra.factor == null) return true
   return compra.magnitud === 'conteo' && inventario.magnitud !== 'conteo'
 }
+
+// Cantidades de insumo (ingrediente de receta, conteo fisico): enteros o
+// medias unidades -- 0.5, 1, 1.5, 2.5 -- nunca 0.3 ni 1.25. Decision de
+// Alejo (nov-2026): una receta puede llevar 2.5 galletas. Los multiplos de
+// 0.5 son exactos en binario, asi que sumarlos y restarlos nunca deja
+// residuos (2.4999...). Una presentacion sellada (Variant) sigue siendo
+// siempre entera: media cerveza no es un objeto fisico.
+export function esCantidadEnMedios(valor) {
+  const n = Number(valor)
+  return Number.isFinite(n) && Number.isInteger(n * 2)
+}

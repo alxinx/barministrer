@@ -6,6 +6,7 @@ import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
 import { subirImagenProducto } from '../lib/r2.js'
 import { costoDeReceta } from '../lib/costos.js'
+import { esCantidadEnMedios } from '../lib/unidades.js'
 import { tituloInteligente } from '../lib/texto.js'
 import { calcularRotacionSemanal, rangoSemanasCompletas } from '../lib/rotacion.js'
 import { sumarDias } from '../lib/fechas.js'
@@ -253,11 +254,17 @@ catalogRoutes.get('/products', async (req, res) => {
 async function validarIngredientes(tenantId, items) {
   for (const item of items || []) {
     if (item.insumoId) {
-      if (!item.qty || item.qty < 1) return 'Cada ingrediente necesita su cantidad'
+      if (!item.qty || Number(item.qty) <= 0) return 'Cada ingrediente necesita su cantidad'
+      if (!esCantidadEnMedios(item.qty)) {
+        return 'La cantidad de un insumo va en unidades o medias unidades (ej. 0.5, 1, 2.5)'
+      }
       const insumo = await prisma.insumo.findFirst({ where: { id: item.insumoId, tenantId } })
       if (!insumo) return 'Un insumo de la receta ya no existe'
     } else if (item.variantId) {
-      if (!item.qty || item.qty < 1) return 'Cada ingrediente por unidades necesita su cantidad'
+      // Presentacion sellada: siempre unidades enteras (ver CLAUDE.md).
+      if (!Number.isInteger(Number(item.qty)) || Number(item.qty) < 1) {
+        return 'Cada ingrediente por unidades necesita una cantidad entera'
+      }
       const variant = await prisma.variant.findFirst({
         where: { id: item.variantId, product: { tenantId } },
       })

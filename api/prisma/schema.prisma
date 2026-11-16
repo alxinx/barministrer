@@ -460,7 +460,10 @@ model RecipeItem {
   ml              Int?
   variantId       String?
   insumoId        String?
-  qty             Int?
+  // Float (DOUBLE) y no Int: un insumo acepta medias unidades (2.5 galletas).
+  // Solo pasos de 0.5 (validado en el API), que en binario son exactos: nunca
+  // aparece 2.4999. Una presentacion sellada (variantId) sigue siendo entera.
+  qty             Float?
 
   recipe        Recipe   @relation(fields: [recipeId], references: [id], onDelete: Cascade)
   sourceProduct Product? @relation("IngredientProduct", fields: [sourceProductId], references: [id])
@@ -555,7 +558,7 @@ model Insumo {
   imageUrl         String?
   unidadInventario String
   unidadCompra     String
-  stock            Int      @default(0)
+  stock            Float    @default(0) // medias unidades: ver RecipeItem.qty
   stockMinimo      Int?
   ubicacion        String?
   costoCompra      Decimal  @db.Decimal(12, 2) @default(0) // costo ponderado de 1 unidadCompra
@@ -702,7 +705,7 @@ model CompraItem {
   // mas alla de su valor original salvo que una devolucion reponga lo que
   // esa venta le habia quitado. Un lote con 0 (o anulado) deja de pesar en
   // el costo ponderado del insumo (ver recalcularCostoPonderadoInsumo).
-  cantidadRestante   Int?
+  cantidadRestante   Float?
   subtotal           Decimal @db.Decimal(12, 2)
   impuesto           Decimal @db.Decimal(12, 2) @default(0)
   total              Decimal @db.Decimal(12, 2)
@@ -762,7 +765,7 @@ model InsumoMovement {
   tenantId     String
   insumoId     String
   type         InsumoMovementType
-  qty          Int
+  qty          Float // medias unidades: ver RecipeItem.qty
   compraItemId String?
   note         String?
   createdAt    DateTime           @default(now())

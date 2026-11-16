@@ -10,6 +10,7 @@ import { NuevaCompraModal } from './Compras'
 import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 import { etiquetaCuenta } from '../lib/mesa'
+import { esCantidadEnMedios } from '../lib/recetas'
 
 const CLAVE_VISTA = 'licorplus:inventarioVista'
 const FILAS_POR_PAGINA = 20
@@ -1362,8 +1363,12 @@ function AjusteStockModal({ item, items, onClose, onSelect, onSaved }) {
     bloqueado,
     segundosRestantes,
   } = usePinVerificado({ soloUsuarioActual: true })
+  // Un insumo se cuenta en unidades o medias (quedan 7.5); una presentacion
+  // sellada, siempre en enteros.
+  const esInsumo = item?.kind !== 'producto'
   const conteo = stockFinal === '' ? null : Number(stockFinal)
-  const conteoValido = conteo !== null && Number.isSafeInteger(conteo) && conteo >= 0
+  const formaValida = esInsumo ? esCantidadEnMedios(conteo) : Number.isSafeInteger(conteo)
+  const conteoValido = conteo !== null && formaValida && conteo >= 0
   const diferencia = conteoValido ? conteo - item?.stock : null
 
   async function guardarAjuste(event) {
@@ -1418,8 +1423,8 @@ function AjusteStockModal({ item, items, onClose, onSelect, onSaved }) {
                 type="number"
                 min="0"
                 max="2147483647"
-                step="1"
-                inputMode="numeric"
+                step={esInsumo ? '0.5' : '1'}
+                inputMode={esInsumo ? 'decimal' : 'numeric'}
                 required
                 className="field pr-20"
                 value={stockFinal}
@@ -1430,7 +1435,7 @@ function AjusteStockModal({ item, items, onClose, onSelect, onSaved }) {
             </span>
           </label>
           <p id="ajuste-stock-ayuda" className="text-xs text-muted mt-2">
-            Ingresa lo que hay físicamente. El sistema registrará la diferencia sin borrar el historial.
+            Ingresa lo que hay físicamente{esInsumo ? ' (acepta medias unidades, ej. 7.5)' : ''}. El sistema registrará la diferencia sin borrar el historial.
           </p>
           {conteoValido && (
             <p className={`text-sm font-semibold tabular-nums mt-3 ${diferencia < 0 ? 'text-ocupada' : diferencia > 0 ? 'text-libre' : 'text-muted'}`}>
