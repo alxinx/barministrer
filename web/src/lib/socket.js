@@ -5,12 +5,33 @@ import { token } from './api'
 // vite.config.js), asi funciona igual desde el Mac, el celular o un tunel.
 export const BASE = import.meta.env.VITE_API_URL || window.location.origin
 
+// Un socket por SESION, no por pestaña. El servidor mete cada socket en la
+// sala del tenant de su token al conectarse, asi que un socket que sobrevive
+// a un cambio de sesion sigue escuchando al bar anterior. Ese fue el bug
+// (nov-2026): cerrar sesion en Bohemia y entrar a La Fama en la misma
+// pestaña dejaba vivo el socket de Bohemia, y sus pre-pedidos aparecian en
+// La Fama. Por eso:
+//  - el socket queda atado al token con el que nacio (tokenDelSocket) y
+//    nunca cambia de identidad al reconectarse;
+//  - si el token actual es otro, se cierra y se abre uno nuevo;
+//  - cerrar sesion lo cierra (cerrarSocket, desde AuthContext).
 let socket = null
+let tokenDelSocket = null
 
-// Un solo socket por sesion, autenticado con el mismo token de la API en vez
-// de inventar un segundo login. Se conecta una vez y se reusa.
 export function getSocket() {
-  if (socket) return socket
-  socket = io(BASE, { auth: { token: token.get() }, autoConnect: true })
+  const actual = token.get()
+  if (socket && tokenDelSocket === actual) return socket
+  cerrarSocket()
+  tokenDelSocket = actual
+  socket = io(BASE, { auth: (cb) => cb({ token: actual }), autoConnect: true })
   return socket
+}
+
+export function cerrarSocket() {
+  if (socket) {
+    socket.removeAllListeners()
+    socket.disconnect()
+  }
+  socket = null
+  tokenDelSocket = null
 }

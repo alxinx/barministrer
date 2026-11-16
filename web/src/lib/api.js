@@ -24,8 +24,13 @@ const TOKEN_KEY = 'licorplus.token'
 // ninguna otra ya abierta.
 export const token = {
   get: () => sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY),
+  // El login tambien queda en sessionStorage: cada pestaña conserva SU
+  // sesion aunque en otra pestaña se entre a otro bar (sin esto, entrar a La
+  // Fama en una pestaña convertia en La Fama a la pestaña de Bohemia en su
+  // siguiente peticion). localStorage queda solo como la sesion con la que
+  // arranca una pestaña nueva o el navegador al reabrir.
   set: (t) => {
-    sessionStorage.removeItem(TOKEN_KEY)
+    sessionStorage.setItem(TOKEN_KEY, t)
     localStorage.setItem(TOKEN_KEY, t)
   },
   setForNewTab: (t) => sessionStorage.setItem(TOKEN_KEY, t),
@@ -49,6 +54,8 @@ export async function api(path, { method = 'GET', body } = {}) {
   })
 
   if (res.status === 401) {
+    // Borra la sesion de esta pestaña. Otra pestaña con otro bar tiene la
+    // suya en su propio sessionStorage (ver token.set), asi que sigue viva.
     token.clear()
     window.location.href = '/entrar'
     throw new Error('Sesion expirada')

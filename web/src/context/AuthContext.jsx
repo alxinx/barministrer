@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { api, token } from '../lib/api'
-import { getSocket } from '../lib/socket'
+import { cerrarSocket, getSocket } from '../lib/socket'
 import { olvidarCodigoRecordado } from '../lib/codigoRecordado'
 
 const AuthContext = createContext(null)
@@ -19,11 +19,15 @@ export function AuthProvider({ children }) {
 
   async function login(email, password) {
     const data = await api('/auth/login', { method: 'POST', body: { email, password } })
+    // El socket de la sesion anterior (otro bar, otro usuario) no puede
+    // seguir vivo: el siguiente getSocket() abre uno con el token nuevo.
+    cerrarSocket()
     token.set(data.token)
     setSession({ user: data.user, tenant: data.tenant })
   }
 
   function logout() {
+    cerrarSocket()
     token.clear()
     setSession(null)
     // Cerrar sesion siempre vuelve a pedir el codigo de empleado la proxima

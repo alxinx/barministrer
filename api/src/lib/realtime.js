@@ -1,4 +1,5 @@
 import { Server } from 'socket.io'
+import jwt from 'jsonwebtoken'
 import { verifyToken } from '../middleware/auth.js'
 import { resolverTokenSplit, resolverInvitado } from './division.js'
 
@@ -30,6 +31,7 @@ export function initRealtime(httpServer, corsOrigins) {
     try {
       const auth = await verifyToken(socket.handshake.auth?.token)
       socket.data.auth = auth
+      socket.data.exp = jwt.decode(socket.handshake.auth.token)?.exp ?? null
       next()
     } catch {
       next(new Error('No autorizado'))
@@ -40,6 +42,14 @@ export function initRealtime(httpServer, corsOrigins) {
     const { tenantId, role } = socket.data.auth
     socket.join(salaTenant(tenantId))
     if (role === 'ADMIN' || role === 'CAJERO') socket.join(salaEncargados(tenantId))
+    // Un socket nunca vive mas que su sesion: al vencer el token se corta, y
+    // para reconectarse tiene que traer uno vigente (el handshake lo valida
+    // de nuevo, con el tenant y el rol actuales de la cuenta).
+    if (socket.data.exp) {
+      const restante = Math.min(socket.data.exp * 1000 - Date.now(), 2_147_000_000)
+      const corte = setTimeout(() => socket.disconnect(true), Math.max(restante, 0))
+      socket.on('disconnect', () => clearTimeout(corte))
+    }
   })
 
   iniciarCanalSplit()

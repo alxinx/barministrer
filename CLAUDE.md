@@ -41,6 +41,36 @@ preguntarle a él, no decidirlo en el código.
 Ninguna ruta acepta `tenantId` por body, query o parámetro. Esa es la única
 barrera entre bares.
 
+### Tiempo real (Socket.io) y sesiones en el navegador
+Regla nacida de una fuga real (nov-2026): tras cerrar sesión en Bohemia y
+entrar a La Fama en la misma pestaña, el socket de Bohemia seguía vivo y sus
+pre-pedidos aparecían en La Fama. El servidor no tenía la culpa: el
+navegador nunca cerraba esa conexión.
+
+- **Un socket por sesión, nunca por pestaña ni por app.** Todo socket se
+  obtiene con `getSocket()` (`web/src/lib/socket.js`), que lo ata al token
+  con el que nació: si el token cambia, se cierra y se abre otro. Nunca
+  crear un `io(...)` suelto en un componente.
+- **El token del handshake es fijo.** Al reconectarse, un socket presenta el
+  mismo token con el que nació: nunca lee "el token actual", porque eso le
+  cambiaría de identidad en silencio.
+- **Cerrar sesión y entrar cierran el socket** (`cerrarSocket()` en
+  `AuthContext`). Cualquier flujo nuevo que cambie de sesión (cambiar de
+  usuario, de bar, "Entrar al panel") tiene que hacer lo mismo.
+- **Cada pestaña guarda su propia sesión** (`token.set` escribe en
+  `sessionStorage` además de `localStorage`): entrar a otro bar en una
+  pestaña no cambia la identidad de las demás.
+- **Servidor:** las salas se arman solo con el `tenantId` y el rol del
+  token validado en el handshake (`api/src/lib/realtime.js`); nunca con algo
+  que mande el cliente. Un socket se corta cuando vence su token. Todo
+  `emit` va a una sala de tenant (`tenant:<id>`, `tenant:<id>:encargados`)
+  o a una sala de recurso que ya pasó por esa validación; nunca
+  `io.emit` global.
+- **Un evento solo avisa, la data se pide por REST.** Preferir payloads
+  mínimos ("algo cambió") y que la pantalla recargue por la API, que filtra
+  por el tenant del JWT. Si un evento lleva datos, que sean solo del tenant
+  de esa sala.
+
 ### Categorías
 Jerárquicas con `parentId` (dos niveles bastan: `Licores > Aguardiente`). El flag
 `allowsPour` vive en la **categoría**, no en el producto ni en el nombre:
