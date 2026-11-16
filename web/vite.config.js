@@ -1,8 +1,18 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react()],
+  // Solo en el build de produccion: sin console.log/info/debug (no filtrar
+  // datos de depuracion en la consola del bar), sin `debugger` y sin
+  // comentarios de licencias en el bundle. console.error/warn se quedan: son
+  // lo unico que sirve para diagnosticar una falla en produccion. Sin
+  // ofuscar y sin source maps (decision nov-2026: la seguridad vive en el
+  // servidor, no en esconder el frontend).
+  esbuild:
+    command === 'build'
+      ? { drop: ['debugger'], pure: ['console.log', 'console.info', 'console.debug'], legalComments: 'none' }
+      : {},
   server: {
     host: '0.0.0.0',
     port: 5173,
@@ -21,4 +31,4 @@ export default defineConfig({
       '/socket.io': { target: 'http://api:4000', changeOrigin: true, ws: true },
     },
   },
-})
+}))

@@ -18,12 +18,29 @@ async function cuentaAbiertaBloquea(tableId, tenantId, numero, accion = 'continu
     include: { items: true },
   })
   if (!abierta) return null
-  const vacia = !abierta.customerId && abierta.items.every((i) => i.status !== 'ACTIVE')
+  // Un pre-pedido de la mesera (PENDING) tambien es consumo real: el cliente
+  // ya lo pidio aunque caja no lo haya aprobado. Antes se contaba como
+  // "vacia" y se borraba sin aviso junto con la mesa.
+  const vacia = !abierta.customerId && abierta.items.every((i) => i.status === 'VOIDED')
   if (vacia) {
     await prisma.order.delete({ where: { id: abierta.id } })
     return null
   }
+  const soloPrePedido = !abierta.items.some((i) => i.status === 'ACTIVE') && abierta.items.some((i) => i.status === 'PENDING')
+  if (soloPrePedido) {
+    return `La mesa ${numero} tiene un pre-pedido esperando aprobación. Apruébalo o recházalo antes de ${accion}.`
+  }
   return `La mesa ${numero} tiene una cuenta abierta con productos o cliente. Liquídala antes de ${accion}.`
+}
+
+// Una satelite de una fusion temporal no tiene cuenta propia (su consumo cae
+// en la principal), asi que cuentaAbiertaBloquea no la frena: sin esto se
+// podia borrar o fusionar en el plano una mesa ocupada a mitad de la noche.
+async function fusionTemporalBloquea(table, tenantId, accion) {
+  const enFusion =
+    table.groupId || (await prisma.barTable.findFirst({ where: { tenantId, groupId: table.id }, select: { id: true } }))
+  if (!enFusion) return null
+  return `La mesa ${table.number} está fusionada con otra. Cierra esa cuenta o sepárala antes de ${accion}.`
 }
 
 /** Plano completo: zonas con sus mesas y elementos. Una sola llamada. */
@@ -221,6 +238,9 @@ layoutRoutes.delete('/tables/:id', adminOnly, async (req, res) => {
   })
   if (!table) return res.status(404).json({ error: 'Mesa no encontrada' })
 
+  const fusion = await fusionTemporalBloquea(table, req.auth.tenantId, 'eliminarla')
+  if (fusion) return res.status(400).json({ error: fusion })
+
   const bloqueo = await cuentaAbiertaBloquea(table.id, req.auth.tenantId, table.number, 'eliminarla')
   if (bloqueo) return res.status(400).json({ error: bloqueo })
 
@@ -252,6 +272,8 @@ layoutRoutes.post('/tables/:id/merge', adminOnly, async (req, res) => {
   if (!sobrevive || !otra) return res.status(404).json({ error: 'Mesa no encontrada' })
 
   for (const t of [sobrevive, otra]) {
+    const fusion = await fusionTemporalBloquea(t, req.auth.tenantId, 'fusionarla en el plano')
+    if (fusion) return res.status(400).json({ error: fusion })
     const bloqueo = await cuentaAbiertaBloquea(t.id, req.auth.tenantId, t.number, 'fusionar')
     if (bloqueo) return res.status(400).json({ error: bloqueo })
   }
@@ -324,7 +346,7 @@ layoutRoutes.post('/tables/group', async (req, res) => {
     where: { tableId: { in: unicos }, tenantId: req.auth.tenantId, status: 'OPEN' },
     include: { items: true },
   })
-  const conConsumo = ordenesAbiertas.filter((o) => o.customerId || o.items.some((i) => i.status === 'ACTIVE'))
+  const conConsumo = ordenesAbiertas.filter((o) => o.customerId || o.items.some((i) => i.status !== 'VOIDED'))
   if (conConsumo.length > 1) {
     return res.status(400).json({ error: 'Más de una de estas mesas ya tiene consumo. Liquida o traslada una antes de fusionar.' })
   }

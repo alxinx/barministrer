@@ -28,6 +28,16 @@ import { expirarPrePedidosVencidos } from './lib/prePedidos.js'
 
 const app = express()
 
+// En produccion la cadena es Cloudflare -> nginx del host -> esta API (que
+// recibe la conexion desde la red de Docker o 127.0.0.1). Confiar solo en
+// esos saltos internos hace que req.ip sea la IP que nginx agrego al final
+// de X-Forwarded-For, y nginx solo la toma de CF-Connecting-IP cuando la
+// peticion viene de verdad de un rango de Cloudflare (ver
+// ops/nginx/cloudflare-realip.conf). Sin esto todos los clientes de todos
+// los bares se veian como 127.0.0.1 y compartian un solo cupo de rate limit.
+// Nunca usar `true`: dejaria a cualquiera falsificar su IP con un header.
+app.set('trust proxy', ['loopback', 'uniquelocal'])
+
 // El navegador llama la API en un origen distinto al que sirve nginx (ver
 // web/nginx.conf: no hace proxy de /api), asi que no puede ir sin CORS. Pero
 // "sin opciones" acepta cualquier origen: se restringe a los que de verdad

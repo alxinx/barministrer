@@ -6,9 +6,16 @@ import { Icon } from './Icons'
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
+// Contra la nube (sin agente) /api/agent/status pide token de agente y
+// responde 401/404: eso significa "no hay agente aqui", no un error. En ese
+// caso se deja de preguntar para siempre, en vez de llenar la consola de
+// 401 cada 30 segundos.
+const SIN_AGENTE = 'sin-agente'
+
 async function fetchStatus() {
   try {
     const res = await fetch(`${BASE}/api/agent/status`, { signal: AbortSignal.timeout(3000) })
+    if (res.status === 401 || res.status === 404) return SIN_AGENTE
     if (!res.ok) return null
     return await res.json()
   } catch {
@@ -20,9 +27,24 @@ export default function SyncBadge() {
   const [status, setStatus] = useState(null)
 
   useEffect(() => {
-    fetchStatus().then(setStatus)
-    const id = setInterval(() => fetchStatus().then(setStatus), 30_000)
-    return () => clearInterval(id)
+    let id = null
+    let vigente = true
+    async function revisar() {
+      const r = await fetchStatus()
+      if (!vigente) return
+      if (r === SIN_AGENTE) {
+        clearInterval(id)
+        setStatus(null)
+        return
+      }
+      setStatus(r)
+    }
+    revisar()
+    id = setInterval(revisar, 30_000)
+    return () => {
+      vigente = false
+      clearInterval(id)
+    }
   }, [])
 
   if (!status) return null
