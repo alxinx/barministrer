@@ -325,6 +325,16 @@ El bar opera de noche con poca luz. Interfaz **oscura**, tokens en
   puntual se use para escalar a dueño. La página de permisos misma es siempre
   ADMIN real, nunca delegable (si no, un cajero podría otorgarse más acceso a
   sí mismo).
+- **Subpermisos (nov-2026):** un permiso puede tener hijos que se prenden por
+  aparte y **solo cuentan si el padre también está prendido**
+  (`requireSubpermiso(padre, hijo)` / `tieneSubpermiso`). Hoy, bajo
+  `cajeroGestionaInventario`:
+  - `cajeroPagaCompras`: registrar pagos a proveedores y anular compras ya
+    recibidas. Sin él, el cajero carga y recibe compras solo a crédito.
+  - `cajeroAjustaStock`: ajustar el conteo físico de productos e insumos.
+  Ambos `false` por defecto. La **merma** sigue siendo solo ADMIN real.
+  Todo lo que mueva plata de caja o cambie lo que el sistema cree que hay
+  debe ir como subpermiso, no colgado del permiso amplio.
 
 ## Paginación
 

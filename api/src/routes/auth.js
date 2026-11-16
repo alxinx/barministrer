@@ -29,6 +29,8 @@ function tenantPublic(tenant) {
     theme: tenant.theme,
     cajeroEditaCatalogo: tenant.cajeroEditaCatalogo,
     cajeroGestionaInventario: tenant.cajeroGestionaInventario,
+    cajeroPagaCompras: tenant.cajeroPagaCompras,
+    cajeroAjustaStock: tenant.cajeroAjustaStock,
     cajeroGestionaDistribucion: tenant.cajeroGestionaDistribucion,
     cajeroGestionaUsuarios: tenant.cajeroGestionaUsuarios,
     cajeroAplicaDescuentos: tenant.cajeroAplicaDescuentos,

@@ -11,6 +11,7 @@ import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 import { etiquetaCuenta } from '../lib/mesa'
 import { esCantidadEnMedios } from '../lib/recetas'
+import { puedeAjustarStock } from '../lib/permisos'
 
 const CLAVE_VISTA = 'licorplus:inventarioVista'
 const FILAS_POR_PAGINA = 20
@@ -26,6 +27,9 @@ const TABS = [
 export default function AgregarInventario() {
   const { session } = useAuth()
   const esAdmin = session?.user?.role === 'ADMIN'
+  // Ajustar el conteo fisico: admin, o cajero con el subpermiso (ver
+  // cajeroAjustaStock en /configuracion/permisos).
+  const puedeAjustar = puedeAjustarStock(session)
   const [products, setProducts] = useState([])
   const [insumos, setInsumos] = useState([])
   const [categories, setCategories] = useState([])
@@ -399,7 +403,7 @@ export default function AgregarInventario() {
             <Icon.download width={16} height={16} />
             Exportar Excel
           </button>
-          {esAdmin && (
+          {puedeAjustar && (
             <button type="button" className="btn-ghost" onClick={() => setModalStock({ item: null })}>
               <Icon.box width={16} height={16} />
               Ajustar stock
@@ -596,7 +600,7 @@ export default function AgregarInventario() {
                 key={`${item.kind}:${item.id}`}
                 item={item}
                 onKardex={() => abrirKardex(item)}
-                onAjustar={() => setModalStock({ item })}
+                onAjustar={puedeAjustar ? () => setModalStock({ item }) : undefined}
                 onVerFicha={() => setFicha(item)}
               />
             ))}
@@ -620,7 +624,7 @@ export default function AgregarInventario() {
                     key={`${item.kind}:${item.id}`}
                     item={item}
                     onKardex={() => abrirKardex(item)}
-                    onAjustar={() => setModalStock({ item })}
+                    onAjustar={puedeAjustar ? () => setModalStock({ item }) : undefined}
                     onVerFicha={() => setFicha(item)}
                   />
                 ))}
@@ -845,9 +849,11 @@ function InventarioCard({ item, onKardex, onAjustar, onVerFicha }) {
           <Icon.clock width={16} height={16} />
           <Icon.chevronRight width={13} height={13} />
         </AccionIcono>
-        <AccionIcono label="Ajuste de stock" onClick={onAjustar}>
-          <Icon.box width={16} height={16} />
-        </AccionIcono>
+        {onAjustar && (
+          <AccionIcono label="Ajuste de stock" onClick={onAjustar}>
+            <Icon.box width={16} height={16} />
+          </AccionIcono>
+        )}
         <AccionIcono label={`Ver ficha técnica de ${item.name}`} onClick={onVerFicha}>
           <Icon.eye width={16} height={16} />
         </AccionIcono>
@@ -881,9 +887,11 @@ function InventarioRow({ item, onKardex, onAjustar, onVerFicha }) {
             <Icon.clock width={16} height={16} />
             <Icon.chevronRight width={13} height={13} />
           </AccionIcono>
-          <AccionIcono label="Ajuste de stock" onClick={onAjustar}>
-            <Icon.box width={16} height={16} />
-          </AccionIcono>
+          {onAjustar && (
+            <AccionIcono label="Ajuste de stock" onClick={onAjustar}>
+              <Icon.box width={16} height={16} />
+            </AccionIcono>
+          )}
           <AccionIcono label={`Ver ficha técnica de ${item.name}`} onClick={onVerFicha}>
             <Icon.eye width={16} height={16} />
           </AccionIcono>

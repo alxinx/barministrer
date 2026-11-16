@@ -17,6 +17,8 @@ const CAMPOS_DATOS = ['name', 'address', 'legalName', 'taxId', 'taxRegime', 'rec
 const CAMPOS_PERMISOS = [
   'cajeroEditaCatalogo',
   'cajeroGestionaInventario',
+  'cajeroPagaCompras',
+  'cajeroAjustaStock',
   'cajeroGestionaDistribucion',
   'cajeroGestionaUsuarios',
   'cajeroAplicaDescuentos',

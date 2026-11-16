@@ -112,6 +112,12 @@ model Tenant {
   // Cada flag es una frontera real que ya existe en el codigo, no un mock.
   cajeroEditaCatalogo        Boolean @default(false)
   cajeroGestionaInventario   Boolean @default(false)
+  // Subpermisos de cajeroGestionaInventario (nov-2026): solo cuentan si el
+  // permiso padre tambien esta prendido. Pagar/anular compras mueve plata
+  // (incluida la caja que el mismo cajero cuadra) y ajustar el stock cambia
+  // lo que el sistema cree que hay: el dueno los delega por aparte.
+  cajeroPagaCompras          Boolean @default(false)
+  cajeroAjustaStock          Boolean @default(false)
   cajeroGestionaDistribucion Boolean @default(false)
   cajeroGestionaUsuarios     Boolean @default(false)
   cajeroAplicaDescuentos     Boolean @default(false)

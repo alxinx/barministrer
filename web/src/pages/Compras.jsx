@@ -12,6 +12,7 @@ import ReciboPie from '../components/ReciboPie'
 import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useShift } from '../context/ShiftContext'
 import { useAuth } from '../context/AuthContext'
+import { puedePagarCompras } from '../lib/permisos'
 import { getCategories } from '../lib/categoriesStore'
 import { parseISOLocal, calcularRangoDias, isoLocal } from '../lib/fechas'
 import { prepararFactura } from '../lib/image'
@@ -1286,7 +1287,10 @@ function CompraForm({
 
   // El pago de contado es el default; lo que no se asigne a un medio queda a
   // crédito. La recepción y el borrador se autorizan desde la confirmación.
-  const [pagarAhora, setPagarAhora] = useState(true)
+  // Un cajero sin el subpermiso de pagos solo puede dejarla a crédito.
+  const { session } = useAuth()
+  const puedePagar = puedePagarCompras(session)
+  const [pagarAhora, setPagarAhora] = useState(puedePagar)
   const [filasPago, setFilasPago] = useState([])
   const [cuentasPago, setCuentasPago] = useState([])
   const [cargandoCuentasPago, setCargandoCuentasPago] = useState(true)
@@ -2463,7 +2467,12 @@ function CompraForm({
                 <h4 className="text-sm font-bold">¿Cómo se paga esta compra?</h4>
                 <p className="mt-1 text-xs text-muted">Elige uno o más medios de pago, o deja todo a crédito.</p>
               </div>
-              {pagarAhora ? (
+              {!puedePagar && (
+                <p className="text-xs text-muted max-w-xs">
+                  Queda a crédito: el pago lo registra el administrador.
+                </p>
+              )}
+              {puedePagar && pagarAhora && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2474,7 +2483,8 @@ function CompraForm({
                 >
                   Dejar todo a crédito
                 </button>
-              ) : (
+              )}
+              {puedePagar && !pagarAhora && (
                 <button type="button" onClick={() => setPagarAhora(true)} className="btn-ghost h-9 px-3 text-xs">
                   Agregar pago de contado
                 </button>
@@ -2544,9 +2554,11 @@ function CompraForm({
           <button type="button" onClick={() => setPagarAhora(false)} className={!pagarAhora ? 'btn-primary flex-1' : 'btn-ghost flex-1'}>
             Dejar a crédito
           </button>
-          <button type="button" onClick={() => setPagarAhora(true)} className={pagarAhora ? 'btn-primary flex-1' : 'btn-ghost flex-1'}>
-            Pagar ahora
-          </button>
+          {puedePagar && (
+            <button type="button" onClick={() => setPagarAhora(true)} className={pagarAhora ? 'btn-primary flex-1' : 'btn-ghost flex-1'}>
+              Pagar ahora
+            </button>
+          )}
         </div>
 
         {pagarAhora && (
@@ -2886,6 +2898,8 @@ function CompraDetalle({
   const [editando, setEditando] = useState(false)
   const [modalPago, setModalPago] = useState(false)
   const [modalAnular, setModalAnular] = useState(false)
+  const { session } = useAuth()
+  const puedePagar = puedePagarCompras(session)
   const [modalRecibir, setModalRecibir] = useState(false)
   const [subiendoFactura, setSubiendoFactura] = useState(false)
   const [errorFactura, setErrorFactura] = useState('')
@@ -3132,7 +3146,7 @@ function CompraDetalle({
             </button>
           </>
         )}
-        {compra.estado === 'RECIBIDA' && (
+        {compra.estado === 'RECIBIDA' && puedePagar && (
           <>
             {compra.saldoPendiente > 0 && (
               <button type="button" onClick={() => setModalPago(true)} className="btn-primary">
@@ -3348,8 +3362,10 @@ function AnularModal({ compra, onCancel, onAnulada }) {
 
 function RecibirModal({ compra, onCancel, onRecibida }) {
   const { shift } = useShift()
+  const { session } = useAuth()
+  const puedePagar = puedePagarCompras(session)
   const [cuentasPago, setCuentasPago] = useState([])
-  const [pagarAhora, setPagarAhora] = useState(true)
+  const [pagarAhora, setPagarAhora] = useState(puedePagar)
   const [filasPago, setFilasPago] = useState([])
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -3395,10 +3411,13 @@ function RecibirModal({ compra, onCancel, onRecibida }) {
           <button type="button" onClick={() => setPagarAhora(false)} className={!pagarAhora ? 'btn-primary flex-1' : 'btn-ghost flex-1'}>
             A crédito
           </button>
-          <button type="button" onClick={() => setPagarAhora(true)} className={pagarAhora ? 'btn-primary flex-1' : 'btn-ghost flex-1'}>
-            Pagar ahora
-          </button>
+          {puedePagar && (
+            <button type="button" onClick={() => setPagarAhora(true)} className={pagarAhora ? 'btn-primary flex-1' : 'btn-ghost flex-1'}>
+              Pagar ahora
+            </button>
+          )}
         </div>
+        {!puedePagar && <p className="text-xs text-muted -mt-2">El pago lo registra el administrador.</p>}
 
         {pagarAhora && (
           <SelectorMediosPago

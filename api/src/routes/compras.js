@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requirePermission } from '../middleware/permissions.js'
+import { requirePermission, tieneSubpermiso } from '../middleware/permissions.js'
 import { requireModule } from '../middleware/modules.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
@@ -17,6 +17,23 @@ export const comprasRoutes = Router()
 // en otro router montado despues en server.js -- mismo problema ya resuelto
 // en cajasBancos.js.
 const gate = [requireModule('moduloCompras'), requirePermission('cajeroGestionaInventario')]
+
+// Pagar una compra (efectivo del turno, desde una cuenta u otro) o anular
+// una ya recibida mueve plata o devuelve stock: para el cajero es un
+// subpermiso aparte (cajeroPagaCompras), apagado por defecto. Cargar y
+// recibir a credito (sin pagos) sigue cubierto por el permiso de inventario.
+const SIN_PERMISO_PAGO = 'Pagar o anular compras requiere el permiso del administrador. Recíbela a crédito y que él registre el pago.'
+function puedePagarCompras(auth) {
+  return tieneSubpermiso(auth, 'cajeroGestionaInventario', 'cajeroPagaCompras')
+}
+// Cargar o recibir CON pagos: true (y ya respondio 403) si el cajero no
+// tiene el subpermiso. Sin pagos (a credito) siempre pasa.
+async function pagosSinPermiso(req, res, pagos) {
+  if (!Array.isArray(pagos) || pagos.length === 0) return false
+  if (await puedePagarCompras(req.auth)) return false
+  res.status(403).json({ error: SIN_PERMISO_PAGO })
+  return true
+}
 comprasRoutes.use('/compras', ...gate)
 
 function avisarTurnosAfectados(tenantId, pagos = []) {
@@ -699,6 +716,7 @@ comprasRoutes.post('/compras', async (req, res) => {
     return res.status(400).json({ error: 'Agrega al menos un insumo o producto a la compra' })
   }
   if (!['guardar', 'recibir'].includes(accion)) return res.status(400).json({ error: 'Acción inválida' })
+  if (await pagosSinPermiso(req, res, pagos)) return
   if (!esUrlDeFactura(facturaUrl)) return res.status(400).json({ error: 'La URL de la factura no es válida' })
 
   const proveedor = await prisma.proveedor.findFirst({
@@ -884,6 +902,7 @@ comprasRoutes.post('/compras/:id/recibir', async (req, res) => {
   if (compra.estado !== 'BORRADOR') return res.status(400).json({ error: 'Esta compra ya fue recibida o anulada' })
 
   const { pagos, pin } = req.body || {}
+  if (await pagosSinPermiso(req, res, pagos)) return
   if (await pinLimitExcedido(req, res)) return
   const encargado = await verificarPin(req.auth.tenantId, pin)
   if (!encargado) return pinIncorrecto(req, res)
@@ -942,6 +961,7 @@ comprasRoutes.post('/compras/:id/pagos', async (req, res) => {
 
   const { pagos, pin } = req.body || {}
   if (!pagos?.length) return res.status(400).json({ error: 'Agrega al menos un medio de pago' })
+  if (!(await puedePagarCompras(req.auth))) return res.status(403).json({ error: SIN_PERMISO_PAGO })
 
   if (await pinLimitExcedido(req, res)) return
   const encargado = await verificarPin(req.auth.tenantId, pin)
@@ -992,6 +1012,10 @@ comprasRoutes.post('/compras/:id/anular', async (req, res) => {
     })
     return res.json(anulada)
   }
+
+  // Un borrador (arriba) no movio nada y se descarta con el permiso de
+  // inventario; anular una recibida devuelve stock y es el subpermiso.
+  if (!(await puedePagarCompras(req.auth))) return res.status(403).json({ error: SIN_PERMISO_PAGO })
 
   if (compra.pagos.length > 0) {
     return res.status(400).json({

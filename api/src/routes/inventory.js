@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
 import { requireRole } from '../middleware/auth.js'
-import { requirePermission } from '../middleware/permissions.js'
+import { requirePermission, requireSubpermiso } from '../middleware/permissions.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPinPropio } from '../lib/pin.js'
 import { recalcularCostoPonderadoInsumo } from '../lib/costeo.js'
@@ -12,6 +12,14 @@ import { calcularRotacionSemanal, rangoSemanasCompletas } from '../lib/rotacion.
 export const inventoryRoutes = Router()
 const adminOnly = requirePermission('cajeroGestionaInventario')
 const soloAdminReal = requireRole('ADMIN')
+// Ajustar el conteo fisico: ADMIN siempre; CAJERO solo con el subpermiso
+// cajeroAjustaStock (y su padre cajeroGestionaInventario), apagado por
+// defecto. La merma sigue siendo solo del ADMIN real (genera un gasto).
+const puedeAjustarStock = requireSubpermiso(
+  'cajeroGestionaInventario',
+  'cajeroAjustaStock',
+  'Ajustar el stock requiere que el administrador te dé ese permiso'
+)
 const KARDEX_PAGE_SIZE = 12
 const FICHA_PAGE_SIZE = 10
 
@@ -377,7 +385,7 @@ inventoryRoutes.get('/inventory/kardex/insumo/:id', adminOnly, async (req, res) 
   res.json({ items, nextCursor: hasMore ? items[items.length - 1].id : null })
 })
 
-inventoryRoutes.post('/inventory/adjustments/variant/:id', soloAdminReal, async (req, res) => {
+inventoryRoutes.post('/inventory/adjustments/variant/:id', puedeAjustarStock, async (req, res) => {
   const datos = leerDatosAjuste(req, res)
   if (!datos) return
   if (!(await validarPinDeAjuste(req, res, datos.pin))) return
@@ -418,7 +426,7 @@ inventoryRoutes.post('/inventory/adjustments/variant/:id', soloAdminReal, async 
   res.status(201).json(resultado)
 })
 
-inventoryRoutes.post('/inventory/adjustments/insumo/:id', soloAdminReal, async (req, res) => {
+inventoryRoutes.post('/inventory/adjustments/insumo/:id', puedeAjustarStock, async (req, res) => {
   const datos = leerDatosAjuste(req, res, { permiteMedios: true })
   if (!datos) return
   if (!(await validarPinDeAjuste(req, res, datos.pin))) return
