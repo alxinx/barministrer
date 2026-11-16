@@ -42,6 +42,18 @@ function costoUnitario(insumo, unidades) {
 function nombreUnidad(codigo, unidades) {
   return unidades.find((u) => u.codigo === codigo)?.nombre.split(' ')[0] || codigo
 }
+function avisoSinCosto(nombres) {
+  const cuales = nombres.length === 1 ? `"${nombres[0]}": no tiene` : `${nombres.length} insumos: no tienen`
+  return `El costo y el margen no incluyen ${cuales} costo registrado, así que el margen real es menor. Regístralo en Insumos o con una compra.`
+}
+// "0.5" con punto, al lado de precios con punto de miles ($5.817), se puede
+// leer mal. Debajo del campo se dice en palabras: "media", "1 y media".
+function cantidadEnPalabras(qty) {
+  const n = Number(qty)
+  if (!esCantidadEnMedios(n) || Number.isInteger(n) || n <= 0) return ''
+  const entero = Math.floor(n)
+  return entero === 0 ? 'media' : `${entero} y media`
+}
 
 const TABS = [
   { n: 1, label: 'Información general' },
@@ -518,6 +530,7 @@ function RecetaEditor({
   }, [buscarInsumo, insumos, items])
 
   const costoTotal = items.reduce((sum, it) => sum + costoUnitario(it.insumo, unidades) * Number(it.qty || 0), 0)
+  const sinCosto = items.filter((it) => costoUnitario(it.insumo, unidades) <= 0).map((it) => it.insumo.name)
   const precioNum = Number(price) || 0
   const margen = precioNum - costoTotal
   const margenPct = precioNum > 0 ? (margen / precioNum) * 100 : 0
@@ -1113,14 +1126,17 @@ function RecetaEditor({
                   <tr className="text-left text-xs text-muted uppercase tracking-wide bg-raised">
                     <th className="py-2.5 px-3 font-semibold">Insumo</th>
                     <th className="py-2.5 px-3 font-semibold">Cantidad</th>
-                    <th className="py-2.5 px-3 font-semibold">Costo unitario</th>
-                    <th className="py-2.5 px-3 font-semibold">Costo total</th>
+                    <th className="py-2.5 px-3 font-semibold">Precio de compra</th>
+                    <th className="py-2.5 px-3 font-semibold">Costo en la receta</th>
                     <th className="py-2.5 px-3"></th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((it, idx) => {
                     const unitario = costoUnitario(it.insumo, unidades)
+                    const unidad = nombreUnidad(it.insumo.unidadInventario, unidades)
+                    const qtyValida = Number(it.qty) > 0 && esCantidadEnMedios(it.qty)
+                    const enPalabras = cantidadEnPalabras(it.qty)
                     return (
                       <tr key={it.insumo.id} className={idx > 0 ? 'border-t border-edge' : ''}>
                         <td className="py-2 px-3">
@@ -1143,15 +1159,31 @@ function RecetaEditor({
                               step="0.5"
                               inputMode="decimal"
                               aria-label={`Cantidad de ${it.insumo.name}`}
-                              className="field h-8 w-20"
+                              aria-invalid={!qtyValida}
+                              className={`field h-8 w-20 ${qtyValida ? '' : 'border-ocupada'}`}
                               value={it.qty}
                               onChange={(e) => setQty(it.insumo.id, e.target.value)}
                             />
-                            <span className="text-xs text-muted">{nombreUnidad(it.insumo.unidadInventario, unidades)}</span>
+                            <span className="text-xs text-muted">{unidad}</span>
                           </div>
+                          {!qtyValida ? (
+                            <p className="text-[11px] text-ocupada mt-1">Usa enteros o medios: 0.5, 1, 2.5</p>
+                          ) : (
+                            enPalabras && <p className="text-[11px] text-muted mt-1">{enPalabras}</p>
+                          )}
                         </td>
-                        <td className="py-2 px-3 text-muted">{money(unitario)}</td>
-                        <td className="py-2 px-3 font-medium">{money(unitario * Number(it.qty || 0))}</td>
+                        <td className="py-2 px-3">
+                          {unitario > 0 ? (
+                            <span className="text-muted tabular-nums">
+                              {money(unitario)} <span className="text-xs">/ {unidad.toLowerCase()}</span>
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-warningText">Sin costo registrado</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 font-semibold tabular-nums">
+                          {unitario > 0 ? money(unitario * Number(it.qty || 0)) : <span className="text-muted">—</span>}
+                        </td>
                         <td className="py-2 px-3 text-right">
                           <button
                             type="button"
@@ -1169,14 +1201,24 @@ function RecetaEditor({
             </div>
           )}
 
-          <div className="bg-raised border border-edge rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-4">
+          {sinCosto.length > 0 && (
+            <p className="text-xs text-warningText border border-warning/40 bg-warning/10 rounded-xl px-3 py-2">
+              {avisoSinCosto(sinCosto)}
+            </p>
+          )}
+
+          {/* Todo se recalcula mientras se escribe (cantidades y precio): el
+              operador ve como van los numeros sin guardar ni recargar. */}
+          <div className="bg-raised border border-edge rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-4 items-start">
             <div>
               <p className="text-[10px] font-bold tracking-wide text-muted uppercase">Costo producción</p>
-              <p className="text-base font-bold mt-0.5">{money(costoTotal)}</p>
+              <p className="text-base font-bold mt-0.5 tabular-nums">{money(costoTotal)}</p>
             </div>
             <div>
-              <p className="text-[10px] font-bold tracking-wide text-muted uppercase">Precio de venta</p>
-              <p className="text-base font-bold mt-0.5">{money(precioNum)}</p>
+              <label htmlFor="precio-receta" className="text-[10px] font-bold tracking-wide text-muted uppercase">
+                Precio de venta
+              </label>
+              <MoneyInput id="precio-receta" className="field h-9 mt-0.5 font-bold" value={price} onChange={setPrice} />
             </div>
             <div>
               <p className="text-[10px] font-bold tracking-wide text-muted uppercase">Margen bruto</p>
