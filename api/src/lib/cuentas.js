@@ -11,6 +11,16 @@ export function etiquetaCuenta(order) {
   return order.table ? `mesa ${order.table.number}` : 'mostrador'
 }
 
+// Una venta de mostrador es express (un pan, una gaseosa para llevar): a los
+// 10 minutos de abierta ya no puede seguir en mostrador. Desde ahi el API no
+// le deja agregar mas productos y la pantalla obliga a cobrarla, vaciarla o
+// pasarla a una mesa. Decision de Alejo (nov-2026).
+export const MOSTRADOR_MAX_MS = 10 * 60 * 1000
+
+export function mostradorVencido(order, ahora = Date.now()) {
+  return !order.tableId && ahora - new Date(order.openedAt).getTime() > MOSTRADOR_MAX_MS
+}
+
 // Al cerrar: la mesa queda libre y sus fusiones temporales se sueltan (la
 // fusion dura lo que dura la cuenta, nunca mas). Mostrador no tiene mesa.
 export async function liberarMesa(tx, tableId) {

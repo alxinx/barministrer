@@ -12,6 +12,8 @@ import DevolverModal from '../components/DevolverModal'
 import ConfirmModal from '../components/ConfirmModal'
 import VincularClienteModal from '../components/VincularClienteModal'
 import VaciarMostradorModal from '../components/VaciarMostradorModal'
+import MostradorVencidoModal from '../components/MostradorVencidoModal'
+import { mostradorVencido } from '../lib/mesa'
 import TableContextMenu from '../components/TableContextMenu'
 import TrasladarMesaModal from '../components/TrasladarMesaModal'
 import HistorialMesaModal from '../components/HistorialMesaModal'
@@ -98,6 +100,9 @@ export default function NuevaVenta() {
   const [mostradorAbiertas, setMostradorAbiertas] = useState([])
   const [vaciando, setVaciando] = useState(false)
   const [dividiendo, setDividiendo] = useState(false)
+  // Accion elegida en el aviso de mostrador vencido ({orderId, accion}): se
+  // abre esa venta y, apenas carga, su modal de cobrar o vaciar.
+  const [accionMostrador, setAccionMostrador] = useState(null)
   const [qrDivision, setQrDivision] = useState(false)
   useEffect(() => {
     const el = panelRef.current
@@ -198,6 +203,15 @@ export default function NuevaVenta() {
     const id = setInterval(() => setAhora(Date.now()), 30_000)
     return () => clearInterval(id)
   }, [esEncargado, prePedidos.length])
+
+  // El aviso de mostrador vencido necesita su propio reloj: no depende de
+  // que haya pre-pedidos en cola.
+  useEffect(() => {
+    if (mostradorAbiertas.length === 0) return
+    setAhora(Date.now())
+    const id = setInterval(() => setAhora(Date.now()), 30_000)
+    return () => clearInterval(id)
+  }, [mostradorAbiertas.length])
 
   // Cambiar de mesa o de zona es cambiar de contexto: la busqueda de la mesa
   // anterior no tiene por que seguir filtrando la de esta.
@@ -470,6 +484,27 @@ export default function NuevaVenta() {
     })
   }
 
+  // Ventas de mostrador de mas de 10 minutos: se atienden una por una. El
+  // aviso no tapa un cobro, una devolucion o un traslado que el cajero ya
+  // tenga abierto: aparece apenas termine.
+  const mostradorVencidas = mostradorAbiertas.filter((o) => mostradorVencido(o, ahora))
+  const ocupadoEnOtroModal = cerrando || dividiendo || vaciando || trasladando || recibo || accionMostrador
+  const vencidaActual = !ocupadoEnOtroModal ? mostradorVencidas[0] : null
+
+  function resolverVencida(o, accion) {
+    if (accion === 'mesa') return setTrasladando({ order: o, fromTableId: null })
+    setAccionMostrador({ orderId: o.id, accion })
+    if (table?.mostrador && table.orderId === o.id && order?.id === o.id) return
+    abrirMostrador(o.id)
+  }
+
+  useEffect(() => {
+    if (!accionMostrador || order?.id !== accionMostrador.orderId) return
+    if (accionMostrador.accion === 'cobrar') setCerrando(true)
+    else setVaciando(true)
+    setAccionMostrador(null)
+  }, [accionMostrador, order?.id])
+
   const moduloDivision = Boolean(session?.tenant?.moduloDivisionCuenta)
   const cuentaDividida = moduloDivision && (order?.subAccounts?.length ?? 0) > 0
 
@@ -594,8 +629,10 @@ export default function NuevaVenta() {
   }
 
   function manejarTrasladado() {
-    const eraLaMesaActual = table?.id === trasladando?.fromTableId
+    const eraLaMesaActual =
+      table?.id === trasladando?.fromTableId || (table?.mostrador && table.orderId === trasladando?.order.id)
     setTrasladando(null)
+    cargarMostrador()
     if (eraLaMesaActual) {
       setTable(null)
       setOrder(null)
@@ -891,18 +928,20 @@ export default function NuevaVenta() {
                     className={`w-full flex items-center gap-3 border rounded-xl px-3 py-2.5 text-left transition-colors
                                 ${
                                   esCritico
-                                    ? 'border-ocupada animate-pre-pedido-critico'
-                                    : 'bg-warning/10 border-warning/40 hover:border-warning animate-pre-pedido-urgencia'
+                                    ? 'border-2 border-ocupada animate-pre-pedido-critico'
+                                    : 'border-2 animate-pre-pedido-urgencia'
                                 }`}
                   >
-                    <span className="w-10 h-10 rounded-xl bg-night border border-warning/40 grid place-items-center text-warningText font-bold shrink-0">
+                    {/* Chip en superficie del tema con borde y numero en el
+                        rojo del tema: 4.8:1 o mas en los 4 temas. */}
+                    <span className="w-10 h-10 rounded-xl bg-surface border-2 border-ocupada grid place-items-center text-ocupada text-lg font-bold shrink-0">
                       {p.tableNumber}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium truncate">
+                      <p className="text-sm font-semibold text-ink truncate">
                         {p.zoneName} · {p.meseras.join(', ') || 'Sin registrar'}
                       </p>
-                      <p className="text-xs text-warningText/80">hace {minutosDesde(p.since, ahora)}m</p>
+                      <p className="text-xs font-medium text-muted">hace {minutosDesde(p.since, ahora)}m</p>
                     </div>
                   </button>
                 )
@@ -1415,6 +1454,17 @@ export default function NuevaVenta() {
           role={session?.user.role}
           onCancel={() => setVaciando(false)}
           onVaciada={vaciarMostrador}
+        />
+      )}
+
+      {vencidaActual && (
+        <MostradorVencidoModal
+          key={vencidaActual.id}
+          order={vencidaActual}
+          pendientes={mostradorVencidas.length - 1}
+          onCobrar={() => resolverVencida(vencidaActual, 'cobrar')}
+          onMesa={() => resolverVencida(vencidaActual, 'mesa')}
+          onVaciar={() => resolverVencida(vencidaActual, 'vaciar')}
         />
       )}
 

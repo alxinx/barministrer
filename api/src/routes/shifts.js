@@ -581,6 +581,24 @@ shiftRoutes.post('/shifts/:id/close', cajero, async (req, res) => {
     return res.status(400).json({ error: `Hay cuentas divididas a medio pagar (${cuales}). Termina de cobrarlas antes de cerrar la caja.` })
   }
 
+  // Venta de mostrador abierta: es express y no puede pasar al turno
+  // siguiente. Ya desconto inventario pero su plata no esta en el cuadre, asi
+  // que se cobra, se vacia o se pasa a una mesa antes de cerrar. Validado
+  // aqui, no en la pantalla.
+  const mostradorAbiertas = await prisma.order.count({
+    where: { tenantId: req.auth.tenantId, status: 'OPEN', tableId: null },
+  })
+  if (mostradorAbiertas === 1) {
+    return res.status(400).json({
+      error: 'Hay una venta de mostrador sin cerrar. Cóbrala, vacíala o pásala a una mesa antes de cerrar la caja.',
+    })
+  }
+  if (mostradorAbiertas > 1) {
+    return res.status(400).json({
+      error: `Hay ${mostradorAbiertas} ventas de mostrador sin cerrar. Cóbralas, vacíalas o pásalas a una mesa antes de cerrar la caja.`,
+    })
+  }
+
   // Solo se limita aqui, no toda la ruta: falta un conteo o un medio de pago
   // no tiene nada que ver con un PIN mal escrito (ver pinLimiter en
   // middleware/rateLimit.js).

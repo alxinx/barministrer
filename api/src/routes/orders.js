@@ -8,7 +8,7 @@ import { avisarEncargados, avisarTenant } from '../lib/realtime.js'
 import { calcularCostos } from '../lib/costos.js'
 import { resolverCuentaPago } from '../lib/cuentaPago.js'
 import { consumirInsumoFIFO, restaurarInsumoFIFO } from '../lib/consumoInsumo.js'
-import { etiquetaCuenta, liberarMesa, repartirDescuentoPorUtilidad, turnoParaCobrar, revocarQr } from '../lib/cuentas.js'
+import { etiquetaCuenta, liberarMesa, repartirDescuentoPorUtilidad, turnoParaCobrar, revocarQr, mostradorVencido } from '../lib/cuentas.js'
 import { avisarSplit } from '../lib/realtime.js'
 import { asignarRestanteAlUltimo } from '../lib/divisionOps.js'
 
@@ -421,6 +421,11 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
   })
   if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })
   if (order.status !== 'OPEN') return res.status(400).json({ error: 'Esta cuenta ya esta cerrada' })
+  if (mostradorVencido(order)) {
+    return res.status(400).json({
+      error: 'Esta venta de mostrador lleva más de 10 minutos: ya no puede seguir en mostrador. Cóbrala, vacíala o pásala a una mesa.',
+    })
+  }
 
   const { items } = req.body || {}
   if (!Array.isArray(items) || !items.length) {
