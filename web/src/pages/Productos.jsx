@@ -254,7 +254,9 @@ export default function Productos() {
                             : `${i.ml} ml de ${i.sourceProduct?.name}`
                       )
                       .join(' + ')
-                const quedan = !v ? unidadesDisponibles(p.recipe?.items) : null
+                // Igual para los dos: una presentacion sellada muestra su stock; una
+                // receta, las veces que alcanza a armarse con sus ingredientes.
+                const quedan = v ? v.stock : unidadesDisponibles(p.recipe?.items)
 
                 return (
                   <button
@@ -331,7 +333,7 @@ export default function Productos() {
                   <tbody>
                     {cards.map(({ product: p, variant: v }) => {
                       const available = v ? p.available && v.active : p.available
-                      const quedan = !v ? unidadesDisponibles(p.recipe?.items) : null
+                      const quedan = v ? v.stock : unidadesDisponibles(p.recipe?.items)
                       const subtitle = v
                         ? `${v.name}${v.volumeMl ? ` · ${v.volumeMl} ml` : ''}`
                         : p.recipe?.items

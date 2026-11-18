@@ -508,6 +508,22 @@
      y si el item ya nacio con mas de 60s de antiguedad (delay mas negativo
      que la duracion), arranca directo en ese final: nunca "reaparece" llena
      por error. */
+  /* Numero de unidades en su stock minimo (Productos sugeridos del POS):
+     se apaga y prende una vez por segundo, muy por debajo del umbral de
+     3/s de WCAG. Nunca se va a 0 de opacidad: el numero siempre se lee. */
+  @keyframes stock-minimo-parpadeo {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.25;
+    }
+  }
+  .parpadeo-stock-minimo {
+    animation: stock-minimo-parpadeo 1s ease-in-out infinite;
+  }
+
   @keyframes devolucion-gracia {
     from {
       transform: scaleX(1);
@@ -585,6 +601,7 @@
      estatico (borde/fondo ambar) que ya tienen se queda como aviso. */
   .animate-pre-pedido-buzz,
   .animate-mesa-seleccionada,
+  .parpadeo-stock-minimo,
   .alerta-stock-bajo-tab::after {
     animation: none !important;
   }

@@ -42,8 +42,47 @@ function costoUnitario(insumo, unidades) {
 function nombreUnidad(codigo, unidades) {
   return unidades.find((u) => u.codigo === codigo)?.nombre.split(' ')[0] || codigo
 }
+// Un ingrediente es un INSUMO (limón, sal: se cuenta en su unidad de
+// inventario y acepta medios) o un PRODUCTO sellado del catálogo (la
+// cerveza de la michelada: se descuenta del mismo stock que vende la barra,
+// siempre en unidades enteras -- ver CLAUDE.md). Asi no hay que crear
+// "cerveza" como insumo y como producto a la vez.
+function claveIngrediente(it) {
+  return it.insumo ? `i:${it.insumo.id}` : `v:${it.variant.id}`
+}
+function nombreIngrediente(it) {
+  return it.insumo ? it.insumo.name : `${it.producto.name} · ${it.variant.name}`
+}
+function costoIngrediente(it, unidades) {
+  return it.insumo ? costoUnitario(it.insumo, unidades) : Number(it.variant.cost) || 0
+}
+function unidadIngrediente(it, unidades) {
+  return it.insumo ? nombreUnidad(it.insumo.unidadInventario, unidades) : 'Unidad'
+}
+function cantidadValida(it) {
+  const n = Number(it.qty)
+  if (!(n > 0)) return false
+  return it.insumo ? esCantidadEnMedios(n) : Number.isInteger(n)
+}
+// Ingredientes guardados -> filas del editor. El producto se busca en el
+// catalogo cargado (precio de costo y foto al dia); si ya no esta ahi, se usa
+// lo que vino con la receta.
+function ingredientesDeReceta(recipeItems, productos) {
+  const filas = []
+  for (const i of recipeItems || []) {
+    if (i.insumoId && i.insumo) {
+      filas.push({ insumo: i.insumo, qty: i.qty })
+    } else if (i.variantId) {
+      const producto = productos.find((p) => p.variants?.some((v) => v.id === i.variantId))
+      const variant = producto?.variants.find((v) => v.id === i.variantId) || i.variant
+      filas.push({ variant, producto: producto || i.variant?.product || { name: 'Producto' }, qty: i.qty })
+    }
+  }
+  return filas
+}
+
 function avisoSinCosto(nombres) {
-  const cuales = nombres.length === 1 ? `"${nombres[0]}": no tiene` : `${nombres.length} insumos: no tienen`
+  const cuales = nombres.length === 1 ? `"${nombres[0]}": no tiene` : `${nombres.length} ingredientes: no tienen`
   return `El costo y el margen no incluyen ${cuales} costo registrado, así que el margen real es menor. Regístralo en Insumos o con una compra.`
 }
 // "0.5" con punto, al lado de precios con punto de miles ($5.817), se puede
@@ -129,6 +168,10 @@ export default function Recetas() {
     setCategoriasInsumo(ci)
     setUnidades(u)
   }
+
+  // Productos sellados que pueden ir como ingrediente (la cerveza de la
+  // michelada). Una receta no puede ser ingrediente de otra.
+  const productosSellados = useMemo(() => products.filter((p) => p.kind === 'STOCK' && p.active !== false), [products])
 
   const recetas = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -322,6 +365,7 @@ export default function Recetas() {
                   prefill={selectedId === 'new' ? prefillReceta : null}
                   categories={categories}
                   insumos={insumos}
+                  productos={productosSellados}
                   categoriasInsumo={categoriasInsumo}
                   unidades={unidades}
                   onCreated={alGuardar}
@@ -349,6 +393,7 @@ function RecetaEditor({
   prefill,
   categories,
   insumos,
+  productos,
   categoriasInsumo,
   unidades,
   onCreated,
@@ -407,9 +452,11 @@ function RecetaEditor({
   )
   const [subiendoImagen, setSubiendoImagen] = useState(false)
 
-  const [items, setItems] = useState(
-    (product?.recipe?.items || []).filter((i) => i.insumoId).map((i) => ({ insumo: i.insumo, qty: i.qty }))
-  )
+  const [items, setItems] = useState(() => ingredientesDeReceta(product?.recipe?.items, productos))
+  // Ingredientes por ml (shots heredados, ver CLAUDE.md: OpenContainer no
+  // existe). Este editor no los muestra, pero se reenvian intactos al
+  // guardar: antes se perdian en silencio al editar la receta.
+  const ingredientesMl = (product?.recipe?.items || []).filter((i) => i.sourceProductId && i.ml)
   const [buscarInsumo, setBuscarInsumo] = useState('')
   // Nombre con el que se abre el modal de "matricular insumo" (null =
   // cerrado) -- igual que en Compras.jsx, precargado con lo ya escrito.
@@ -485,24 +532,25 @@ function RecetaEditor({
       })
     }
 
-    const originales = (product.recipe?.items || []).filter((i) => i.insumoId)
-    const porIdOriginal = new Map(originales.map((i) => [i.insumoId, Number(i.qty)]))
-    const porIdActual = new Map(items.map((it) => [it.insumo.id, Number(it.qty)]))
+    const originales = ingredientesDeReceta(product.recipe?.items, productos)
+    const porIdOriginal = new Map(originales.map((it) => [claveIngrediente(it), Number(it.qty)]))
+    const porIdActual = new Map(items.map((it) => [claveIngrediente(it), Number(it.qty)]))
     for (const it of items) {
-      const antes = porIdOriginal.get(it.insumo.id)
+      const antes = porIdOriginal.get(claveIngrediente(it))
+      const unidad = unidadIngrediente(it, unidades).toLowerCase()
       if (antes === undefined) {
-        lista.push({ campo: 'Ingrediente agregado', despues: `${it.insumo.name} · ${it.qty} ${it.insumo.unidadInventario}` })
+        lista.push({ campo: 'Ingrediente agregado', despues: `${nombreIngrediente(it)} · ${it.qty} ${unidad}` })
       } else if (antes !== Number(it.qty)) {
         lista.push({
-          campo: 'Cantidad de ' + it.insumo.name,
-          antes: `${antes} ${it.insumo.unidadInventario}`,
-          despues: `${it.qty} ${it.insumo.unidadInventario}`,
+          campo: 'Cantidad de ' + nombreIngrediente(it),
+          antes: `${antes} ${unidad}`,
+          despues: `${it.qty} ${unidad}`,
         })
       }
     }
-    for (const i of originales) {
-      if (!porIdActual.has(i.insumoId)) {
-        lista.push({ campo: 'Ingrediente quitado', antes: i.insumo?.name || 'Insumo' })
+    for (const it of originales) {
+      if (!porIdActual.has(claveIngrediente(it))) {
+        lista.push({ campo: 'Ingrediente quitado', antes: nombreIngrediente(it) })
       }
     }
     return lista
@@ -518,34 +566,51 @@ function RecetaEditor({
     permiteVentaSinStock,
     items,
     options,
+    productos,
+    unidades,
   ])
 
   const hayCambios = esNueva || cambios.length > 0
 
+  // Un solo buscador para insumos y productos sellados: cada opcion ya es
+  // la fila que se agregaria (misma forma que `items`).
   const coincidencias = useMemo(() => {
     const term = buscarInsumo.trim().toLowerCase()
     if (!term) return []
-    const yaAgregados = new Set(items.map((it) => it.insumo.id))
-    return insumos.filter((i) => i.name.toLowerCase().includes(term) && !yaAgregados.has(i.id)).slice(0, 6)
-  }, [buscarInsumo, insumos, items])
+    const yaAgregados = new Set(items.map(claveIngrediente))
+    const deInsumos = insumos
+      .filter((i) => i.name.toLowerCase().includes(term))
+      .map((insumo) => ({ insumo, qty: 1, detalle: insumo.categoria?.name || 'Insumo' }))
+    const deProductos = productos.flatMap((p) =>
+      p.variants
+        .filter((v) => v.active !== false)
+        .filter((v) => p.name.toLowerCase().includes(term) || v.name.toLowerCase().includes(term))
+        .map((variant) => ({ variant, producto: p, qty: 1, detalle: `${variant.stock} en stock` }))
+    )
+    return [...deInsumos, ...deProductos].filter((it) => !yaAgregados.has(claveIngrediente(it))).slice(0, 8)
+  }, [buscarInsumo, insumos, productos, items])
 
-  const costoTotal = items.reduce((sum, it) => sum + costoUnitario(it.insumo, unidades) * Number(it.qty || 0), 0)
-  const sinCosto = items.filter((it) => costoUnitario(it.insumo, unidades) <= 0).map((it) => it.insumo.name)
+  const costoTotal = items.reduce((sum, it) => sum + costoIngrediente(it, unidades) * Number(it.qty || 0), 0)
+  const sinCosto = items.filter((it) => costoIngrediente(it, unidades) <= 0).map(nombreIngrediente)
   const precioNum = Number(price) || 0
   const margen = precioNum - costoTotal
   const margenPct = precioNum > 0 ? (margen / precioNum) * 100 : 0
   const pctIngredientes = precioNum > 0 ? (costoTotal / precioNum) * 100 : 0
   const maximoIndicadores = Math.max(...(indicadores?.dias || []).map((dia) => dia.porcentaje), 0)
 
-  function agregarInsumo(insumo) {
-    setItems((prev) => [...prev, { insumo, qty: 1 }])
+  function agregarIngrediente({ detalle, ...fila }) {
+    setItems((prev) => [...prev, fila])
     setBuscarInsumo('')
   }
-  function setQty(insumoId, qty) {
-    setItems((prev) => prev.map((it) => (it.insumo.id === insumoId ? { ...it, qty } : it)))
+  // Un insumo recien matriculado desde el buscador entra como ingrediente.
+  function agregarInsumo(insumo) {
+    agregarIngrediente({ insumo, qty: 1 })
   }
-  function quitarItem(insumoId) {
-    setItems((prev) => prev.filter((it) => it.insumo.id !== insumoId))
+  function setQty(clave, qty) {
+    setItems((prev) => prev.map((it) => (claveIngrediente(it) === clave ? { ...it, qty } : it)))
+  }
+  function quitarItem(clave) {
+    setItems((prev) => prev.filter((it) => claveIngrediente(it) !== clave))
   }
 
   async function subirImagen(e) {
@@ -626,8 +691,11 @@ function RecetaEditor({
     // no dos. Un cóctel o un cubetazo usan el mismo mecanismo con mas lineas.
     if (items.length < 1) return 'La receta necesita al menos un ingrediente'
     if (items.some((it) => !it.qty || Number(it.qty) <= 0)) return 'Ningún ingrediente puede tener cantidad cero o negativa'
-    if (items.some((it) => !esCantidadEnMedios(it.qty))) {
-      return 'Las cantidades van en unidades o medias unidades (ej. 0.5, 1, 2.5)'
+    if (items.some((it) => it.insumo && !esCantidadEnMedios(it.qty))) {
+      return 'Las cantidades de insumos van en unidades o medias unidades (ej. 0.5, 1, 2.5)'
+    }
+    if (items.some((it) => !it.insumo && !Number.isInteger(Number(it.qty)))) {
+      return 'Un producto como ingrediente va en unidades enteras (1, 2, 3…)'
     }
     return ''
   }
@@ -681,7 +749,12 @@ function RecetaEditor({
       imageUrl: imageUrl || null,
       recipe: {
         price: Number(price),
-        items: items.map((it) => ({ insumoId: it.insumo.id, qty: Number(it.qty) })),
+        items: [
+          ...items.map((it) =>
+            it.insumo ? { insumoId: it.insumo.id, qty: Number(it.qty) } : { variantId: it.variant.id, qty: Number(it.qty) }
+          ),
+          ...ingredientesMl.map((i) => ({ sourceProductId: i.sourceProductId, ml: i.ml })),
+        ],
         // Solo el ADMIN real manda este campo (ver backend): un cajero con
         // cajeroEditaCatalogo delegado puede crear/editar la receta igual,
         // pero nunca decide si sus ingredientes se recuperan al anular.
@@ -1065,28 +1138,31 @@ function RecetaEditor({
             </span>
             <input
               className="field pl-10"
-              placeholder="Buscar insumo para agregar…"
+              placeholder="Buscar insumo o producto para agregar…"
               value={buscarInsumo}
               onChange={(e) => setBuscarInsumo(e.target.value)}
             />
             {coincidencias.length > 0 && (
               <div className="absolute z-10 top-full left-0 right-0 mt-1 card p-1.5 space-y-0.5 shadow-xl max-h-60 overflow-y-auto">
-                {coincidencias.map((i) => (
+                {coincidencias.map((op) => (
                   <button
-                    key={i.id}
+                    key={claveIngrediente(op)}
                     type="button"
-                    onClick={() => agregarInsumo(i)}
+                    onClick={() => agregarIngrediente(op)}
                     className="w-full flex items-center justify-between gap-2 text-left px-2.5 py-2 rounded-lg text-sm hover:bg-raised"
                   >
-                    <span>{i.name}</span>
-                    <span className="text-xs text-muted">{i.categoria?.name}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <EtiquetaTipo esProducto={!op.insumo} />
+                      <span className="truncate">{nombreIngrediente(op)}</span>
+                    </span>
+                    <span className="text-xs text-muted shrink-0">{op.detalle}</span>
                   </button>
                 ))}
               </div>
             )}
             {buscarInsumo.trim() && coincidencias.length === 0 && (
               <div className="absolute z-10 top-full left-0 right-0 mt-1 card p-3 shadow-xl space-y-2">
-                <p className="text-xs text-muted">No encontramos insumos para "{buscarInsumo.trim()}".</p>
+                <p className="text-xs text-muted">No encontramos insumos ni productos para "{buscarInsumo.trim()}".</p>
                 <button
                   type="button"
                   onClick={() => setMatriculandoInsumo(buscarInsumo.trim())}
@@ -1124,7 +1200,7 @@ function RecetaEditor({
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="text-left text-xs text-muted uppercase tracking-wide bg-raised">
-                    <th className="py-2.5 px-3 font-semibold">Insumo</th>
+                    <th className="py-2.5 px-3 font-semibold">Ingrediente</th>
                     <th className="py-2.5 px-3 font-semibold">Cantidad</th>
                     <th className="py-2.5 px-3 font-semibold">Precio de compra</th>
                     <th className="py-2.5 px-3 font-semibold">Costo en la receta</th>
@@ -1133,41 +1209,49 @@ function RecetaEditor({
                 </thead>
                 <tbody>
                   {items.map((it, idx) => {
-                    const unitario = costoUnitario(it.insumo, unidades)
-                    const unidad = nombreUnidad(it.insumo.unidadInventario, unidades)
-                    const qtyValida = Number(it.qty) > 0 && esCantidadEnMedios(it.qty)
-                    const enPalabras = cantidadEnPalabras(it.qty)
+                    const clave = claveIngrediente(it)
+                    const esProducto = !it.insumo
+                    const unitario = costoIngrediente(it, unidades)
+                    const unidad = unidadIngrediente(it, unidades)
+                    const qtyValida = cantidadValida(it)
+                    const enPalabras = esProducto ? '' : cantidadEnPalabras(it.qty)
+                    const imagen = esProducto ? it.producto.imageUrl : it.insumo.imageUrl
                     return (
-                      <tr key={it.insumo.id} className={idx > 0 ? 'border-t border-edge' : ''}>
+                      <tr key={clave} className={idx > 0 ? 'border-t border-edge' : ''}>
                         <td className="py-2 px-3">
                           <div className="flex items-center gap-2.5">
                             <span className="w-8 h-8 rounded-lg overflow-hidden shrink-0 grid place-items-center bg-canvas border border-edge">
-                              {it.insumo.imageUrl ? (
-                                <img src={it.insumo.imageUrl} alt="" className="w-full h-full object-cover" />
+                              {imagen ? (
+                                <img src={imagen} alt="" className="w-full h-full object-cover" />
                               ) : (
                                 <Icon.box width={14} height={14} className="text-muted" />
                               )}
                             </span>
-                            <span className="truncate">{it.insumo.name}</span>
+                            <span className="min-w-0">
+                              <span className="block truncate">{nombreIngrediente(it)}</span>
+                              <EtiquetaTipo esProducto={esProducto} />
+                            </span>
                           </div>
                         </td>
                         <td className="py-2 px-3">
                           <div className="flex items-center gap-1.5">
                             <input
                               type="number"
-                              min="0.5"
-                              step="0.5"
-                              inputMode="decimal"
-                              aria-label={`Cantidad de ${it.insumo.name}`}
+                              min={esProducto ? '1' : '0.5'}
+                              step={esProducto ? '1' : '0.5'}
+                              inputMode={esProducto ? 'numeric' : 'decimal'}
+                              aria-label={`Cantidad de ${nombreIngrediente(it)}`}
                               aria-invalid={!qtyValida}
                               className={`field h-8 w-20 ${qtyValida ? '' : 'border-ocupada'}`}
                               value={it.qty}
-                              onChange={(e) => setQty(it.insumo.id, e.target.value)}
+                              onChange={(e) => setQty(clave, e.target.value)}
                             />
                             <span className="text-xs text-muted">{unidad}</span>
                           </div>
                           {!qtyValida ? (
-                            <p className="text-[11px] text-ocupada mt-1">Usa enteros o medios: 0.5, 1, 2.5</p>
+                            <p className="text-[11px] text-ocupada mt-1">
+                              {esProducto ? 'Un producto va en unidades enteras' : 'Usa enteros o medios: 0.5, 1, 2.5'}
+                            </p>
                           ) : (
                             enPalabras && <p className="text-[11px] text-muted mt-1">{enPalabras}</p>
                           )}
@@ -1187,7 +1271,7 @@ function RecetaEditor({
                         <td className="py-2 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => quitarItem(it.insumo.id)}
+                            onClick={() => quitarItem(clave)}
                             className="text-muted hover:text-ocupada p-1"
                           >
                             <Icon.trash width={15} height={15} />
@@ -1382,5 +1466,19 @@ function RecetaEditor({
         />
       )}
     </div>
+  )
+}
+
+// Distingue en el buscador y en la tabla de donde se descuenta: un producto
+// sale del mismo stock que vende la barra.
+function EtiquetaTipo({ esProducto }) {
+  return (
+    <span
+      className={`inline-block text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0 ${
+        esProducto ? 'bg-amber/15 text-amberText' : 'bg-raised text-muted border border-edge'
+      }`}
+    >
+      {esProducto ? 'Producto' : 'Insumo'}
+    </span>
   )
 }

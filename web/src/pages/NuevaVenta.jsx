@@ -22,7 +22,7 @@ import DivisionCuenta from '../components/DivisionCuenta'
 import QrDivisionModal from '../components/QrDivisionModal'
 import { QR_Y_FIAR_PAUSADOS } from '../lib/division'
 import { Icon, zoneIcon } from '../components/Icons'
-import { unidadesDisponibles } from '../lib/recetas'
+import { recetaEnStockMinimo, unidadesDisponibles } from '../lib/recetas'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
 const estados = [
@@ -962,7 +962,7 @@ export default function NuevaVenta() {
           )}
           <div
             ref={panelRef}
-            className={`fixed inset-y-0 right-0 z-40 w-full max-w-sm bg-canvas p-4 overflow-y-auto shadow-2xl
+            className={`fixed inset-y-0 right-0 z-40 w-full max-w-[480px] bg-canvas p-4 overflow-y-auto shadow-2xl
                          space-y-4 transition-transform duration-300
                          ${table ? 'translate-x-0' : 'translate-x-full'}
                          xl:static xl:translate-x-0 xl:z-auto xl:w-auto xl:max-w-none xl:bg-transparent
@@ -1288,7 +1288,18 @@ export default function NuevaVenta() {
                 // con presentaciones (ej. sanduche de jamon y pan) si tiene
                 // stock real por ingrediente.
                 const quedanReceta = p.kind === 'PREPARED' ? unidadesDisponibles(p.recipe?.items) : null
-                const agotado = (v && v.stock <= 0) || (quedanReceta !== null && quedanReceta <= 0)
+                // Lo que queda, igual para los dos: un producto sellado cuenta
+                // su stock; una receta, las veces que alcanza a armarse.
+                const quedan = v ? v.stock : quedanReceta
+                const agotado = quedan !== null && quedan <= 0
+                // En su stock minimo: el numero parpadea para que caja lo note
+                // y pida a tiempo. Producto: su propio minimo; receta: el de
+                // cualquiera de sus ingredientes.
+                const enMinimo =
+                  !agotado &&
+                  (v
+                    ? v.stockMinimo != null && v.stock <= v.stockMinimo
+                    : p.kind === 'PREPARED' && recetaEnStockMinimo(p.recipe?.items))
                 // Excepcion puntual al "nunca bloquear": solo si esta receta
                 // quedo marcada con permiteVentaSinStock=false (ver Recetas >
                 // "Permitir vender sin stock de insumo"). El backend tambien
@@ -1324,16 +1335,24 @@ export default function NuevaVenta() {
                       <p className="text-xs text-muted mt-0.5 truncate">
                         {p.kind === 'PREPARED' ? (p.recipe?.items?.some((i) => i.ml) ? 'Shot' : 'Receta') : v.name}
                         {v?.volumeMl ? ` · ${v.volumeMl} ml` : ''}
+                      </p>
+                      {/* Lo que queda va en la linea del precio, a la derecha:
+                          asi nunca lo corta un nombre de presentacion largo. */}
+                      <p className="flex items-baseline justify-between gap-2 mt-1">
+                        <span className="text-sm font-bold">{money(price)}</span>
                         {agotado ? (
-                          <span className="text-ocupada font-semibold"> · {bloqueado ? 'Sin stock' : 'Agotado'}</span>
-                        ) : quedanReceta !== null ? (
-                          <span className={quedanReceta <= 3 ? 'text-warningText font-semibold' : ''}>
-                            {' '}
-                            · {quedanReceta} und.
+                          <span className="text-xs text-ocupada font-semibold shrink-0">
+                            {bloqueado ? 'Sin stock' : 'Agotado'}
+                          </span>
+                        ) : quedan !== null ? (
+                          <span
+                            className={`text-xs tabular-nums shrink-0 ${estiloQuedan(quedan, enMinimo)}`}
+                            title={enMinimo ? 'En su stock mínimo: hay que pedir 😨' : undefined}
+                          >
+                            {quedan} und.
                           </span>
                         ) : null}
                       </p>
-                      <p className="text-sm font-bold mt-1">{money(price)}</p>
                     </div>
                   </button>
                 )
@@ -1754,4 +1773,12 @@ function AbrirTurnoModal({ onCancel, onAbrir }) {
       </div>
     </div>
   )
+}
+
+// Color del "N und." de un producto sugerido: en su stock minimo parpadea;
+// con 3 o menos (sin minimo configurado) solo se pinta en ambar.
+function estiloQuedan(quedan, enMinimo) {
+  if (enMinimo) return 'text-warningText font-bold parpadeo-stock-minimo'
+  if (quedan <= 3) return 'text-warningText font-semibold'
+  return 'text-muted'
 }

@@ -20,3 +20,14 @@ export function esCantidadEnMedios(valor) {
   const n = Number(valor)
   return Number.isFinite(n) && Number.isInteger(n * 2)
 }
+
+// Un ingrediente con stock propio esta en su minimo (o por debajo): la
+// receta se va a quedar sin poder armarse pronto. Sin minimo configurado no
+// avisa nada.
+export function recetaEnStockMinimo(recipeItems) {
+  return (recipeItems || []).some((i) => {
+    const fuente = i.variantId ? i.variant : i.insumoId ? i.insumo : null
+    if (!fuente || fuente.stockMinimo == null) return false
+    return Number(fuente.stock) <= Number(fuente.stockMinimo)
+  })
+}

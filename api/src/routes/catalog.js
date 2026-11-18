@@ -209,12 +209,24 @@ catalogRoutes.get('/products', async (req, res) => {
           items: {
             include: {
               sourceProduct: { select: { id: true, name: true } },
-              variant: { select: { id: true, name: true, stock: true, product: { select: { id: true, name: true } } } },
+              variant: {
+                // cost: sin el, una receta con un producto como ingrediente
+                // (michelada = 1 cerveza) calculaba ese ingrediente en $0.
+                select: {
+                  id: true,
+                  name: true,
+                  stock: true,
+                  stockMinimo: true,
+                  cost: true,
+                  product: { select: { id: true, name: true, imageUrl: true } },
+                },
+              },
               insumo: {
                 select: {
                   id: true,
                   name: true,
                   stock: true,
+                  stockMinimo: true,
                   costoCompra: true,
                   costoUnidadInventario: true,
                   unidadCompra: true,
