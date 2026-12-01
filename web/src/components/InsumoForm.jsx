@@ -104,12 +104,11 @@ export default function InsumoForm({
     unidadInv?.magnitud === 'masa' ? { nombre: 'kilo', factor: 1000 / unidadInv.factor }
     : unidadInv?.magnitud === 'volumen' ? { nombre: 'litro', factor: 1000 / unidadInv.factor }
     : null
-  // "1 g = $9,30", no "1 gramos = $9": la abreviatura del catalogo de
-  // unidades evita el plural, y por debajo de $100 se muestran centavos
-  // (money() redondea a pesos y $9,30 por gramo se veria como $9).
+  // "1 g", no "1 gramos": la abreviatura del catalogo de unidades evita el
+  // plural. Sin decimales en ningun valor de plata (decision de Alejo,
+  // nov-2026): el costo por gramo se redondea a pesos; la escala de kilo o
+  // litro de al lado es la que da la cifra exacta.
   const abrev = unidadInv ? unidadInv.nombre.match(/\(([^)]+)\)/)?.[1] || unidadInv.nombre.toLowerCase() : ''
-  const precioFino = (v) =>
-    v < 100 ? `$ ${v.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : money(v)
 
   // Solo los pasos 1 y 2 tienen campos obligatorios; 3 y 4 son opcionales de
   // principio a fin. Se reusa al avanzar con "Siguiente" y otra vez al
@@ -486,7 +485,7 @@ export default function InsumoForm({
                   <div className="bg-raised border border-edge rounded-xl p-3" aria-live="polite">
                     <p className="text-[10px] font-bold tracking-wide text-muted uppercase">Así queda el costo</p>
                     <p className="text-sm font-semibold mt-1">
-                      1 {abrev} = {precioFino(costoPorInv)}
+                      1 {abrev} = {money(costoPorInv)}
                       {escala && escala.factor !== 1 && (
                         <span className="text-muted font-normal"> · 1 {escala.nombre} = {money(costoPorInv * escala.factor)}</span>
                       )}
