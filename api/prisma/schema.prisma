@@ -74,6 +74,10 @@ model Tenant {
   /// Ultimo numero de factura asignado. Una sola secuencia por bar, nunca se
   /// reinicia por turno ni por dia: es lo que pide un control contable serio.
   lastInvoiceNumber Int @default(0)
+  /// Ultimo numero de comanda de cocina. Secuencia propia, aparte de la
+  /// factura: una cuenta puede sacar varias comandas (pidieron mas despues)
+  /// y ninguna es un documento contable.
+  lastComandaNumber Int @default(0)
 
   // Lo que ESTE bar le paga a Barminister (plataforma), no lo que el bar le
   // cobra a sus clientes. Opcional: un bar puede existir sin plan asignado
@@ -449,6 +453,13 @@ model Recipe {
   // pasar en sobreconsumo.
   permiteVentaSinStock Boolean @default(true)
 
+  // true por defecto: lo comun de un preparado (sanduche, dorilocos) es que
+  // lo haga la cocina. Se apaga en lo que se sirve en la barra (shot,
+  // coctel, cubetazo) para que no salga en la comanda de cocina (ver POST
+  // /orders/:id/comanda). Va en la receta y no en la categoria porque es una
+  // propiedad de como se prepara este producto en este bar.
+  preparaEnCocina Boolean @default(true)
+
   product Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
   items   RecipeItem[]
 }
@@ -583,6 +594,14 @@ model Insumo {
   active           Boolean  @default(true)
   createdById      String
   createdAt        DateTime @default(now())
+  /// Borrado suave (nov-2026), igual que Product.deletedAt: nunca un DELETE
+  /// real -- sus movimientos, compras y kardex siguen apuntando aqui. Al
+  /// eliminarlo sale de las recetas que lo usaban (ver DELETE /insumos/:id)
+  /// y solo plataforma lo restaura. Sin relacion a User a proposito:
+  /// Insumo ya tiene una con User (createdBy) y una segunda obligaria a
+  /// renombrar esa.
+  deletedAt        DateTime?
+  deletedById      String?
 
   tenant    Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   categoria InsumoCategoria @relation(fields: [categoriaId], references: [id])
@@ -1228,6 +1247,11 @@ model OrderItem {
   /// por la receta, para no mostrar como "sin recuperar" un void que si
   /// repuso.
   ingredientesRepuestos Boolean?
+  /// Numero de la comanda de cocina en la que salio esta linea. Null = aun no
+  /// se ha impreso. Por linea y no por cuenta: si la mesa pide otro plato
+  /// despues, la siguiente comanda lleva solo lo nuevo y la cocina no
+  /// prepara dos veces lo que ya tenia.
+  comandaNumber Int?
   /// Bloqueo optimista al repartir/reclamar en una cuenta dividida: dos
   /// celulares reclamando el mismo producto al mismo segundo no pueden ganar
   /// los dos.

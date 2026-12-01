@@ -18,6 +18,7 @@ import TableContextMenu from '../components/TableContextMenu'
 import TrasladarMesaModal from '../components/TrasladarMesaModal'
 import HistorialMesaModal from '../components/HistorialMesaModal'
 import ReciboModal from '../components/ReciboModal'
+import ComandaModal from '../components/ComandaModal'
 import DivisionCuenta from '../components/DivisionCuenta'
 import QrDivisionModal from '../components/QrDivisionModal'
 import { QR_Y_FIAR_PAUSADOS } from '../lib/division'
@@ -59,6 +60,8 @@ export default function NuevaVenta() {
   const [fusionando, setFusionando] = useState(false)
   const [trasladando, setTrasladando] = useState(null) // {order, fromTableId} en traslado
   const [historial, setHistorial] = useState(null) // mesa cuyo historial se esta viendo
+  const [comanda, setComanda] = useState(null) // comanda de cocina recien numerada, para imprimir
+  const [imprimiendoComanda, setImprimiendoComanda] = useState(false)
   const [recibo, setRecibo] = useState(null) // {order, splitCount} de la ultima cuenta cerrada, para la tirilla
   const [prePedidos, setPrePedidos] = useState([]) // cola de pre-pedidos esperando que el admin los envie
   const [enviandoPrePedido, setEnviandoPrePedido] = useState(false)
@@ -275,15 +278,19 @@ export default function NuevaVenta() {
   }, [products, search, popular])
 
   const itemsActivos = order?.items?.filter((i) => i.status === 'ACTIVE') || []
+  // Preparados de cocina ya aprobados que la cocina todavia no tiene en papel
+  // (mismo filtro que POST /orders/:id/comanda).
+  const paraComanda = itemsActivos.filter(
+    (i) => i.product?.kind === 'PREPARED' && i.product.recipe?.preparaEnCocina && i.comandaNumber == null
+  )
   const itemsPendientes = order?.items?.filter((i) => i.status === 'PENDING') || []
   // Al operador le importa lo ultimo que mando a la barra, no lo primero: la
   // API devuelve order.items en orden cronologico (lo necesita el recibo y el
   // historial), asi que aca se invierte solo para esta lista.
   const itemsEnviados = (order?.items?.filter((i) => i.status !== 'PENDING') || []).slice().reverse()
 
-  // Mismo tope de 3 filas que "por enviar": "ya enviado" puede ser toda la
-  // cuenta de la mesa y antes empujaba "Productos sugeridos" fuera de
-  // pantalla.
+  // Indicadores de "hay mas arriba/abajo" del recuadro de la cuenta (pre-pedido
+  // + enviados, alto fijo -- ver el comentario en el JSX).
   useEffect(() => {
     const el = enviadosRef.current
     if (!el) {
@@ -298,7 +305,7 @@ export default function NuevaVenta() {
     check()
     el.addEventListener('scroll', check)
     return () => el.removeEventListener('scroll', check)
-  }, [itemsEnviados])
+  }, [itemsEnviados, itemsPendientes])
 
   const pendingTableIds = useMemo(() => new Set(prePedidos.map((p) => p.tableId)), [prePedidos])
   const elapsedByTable = useMemo(
@@ -434,6 +441,23 @@ export default function NuevaVenta() {
       else show(err)
     } finally {
       setEnviandoPrePedido(false)
+    }
+  }
+
+  // Numera y marca en el servidor lo que va a cocina, y recien con esa
+  // respuesta imprime: asi el numero del papel es el mismo que quedo
+  // guardado y la siguiente comanda no repite estas lineas.
+  async function imprimirComanda() {
+    setImprimiendoComanda(true)
+    setError('')
+    try {
+      const nueva = await api(`/orders/${order.id}/comanda`, { method: 'POST' })
+      setComanda(nueva)
+      api(`/orders/${order.id}`).then(setOrder)
+    } catch (err) {
+      show(err)
+    } finally {
+      setImprimiendoComanda(false)
     }
   }
 
@@ -1103,59 +1127,66 @@ export default function NuevaVenta() {
               </p>
             )}
 
-            {!order && (
-              <p className="text-sm text-muted">
-                Nada agregado todavía. Toca un producto de abajo para empezar el pedido.
-              </p>
-            )}
-
-            {itemsPendientes.length > 0 && (
-              <div className="space-y-2.5 mb-4 bg-warning/10 border border-warning/40 rounded-xl p-3">
-                <p className="text-xs font-semibold text-warningText flex items-center gap-1.5">
-                  <Icon.bell width={14} height={14} />
-                  Pre-pedido de {[...new Set(itemsPendientes.map((i) => i.createdBy?.name).filter(Boolean))].join(', ') || 'la mesera'}
-                </p>
-                {itemsPendientes.map((it) => (
-                  <div key={it.id} className="flex items-center gap-3">
-                    <ItemThumb item={it} />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium truncate">
-                        {it.name}
-                        {it.variantName ? ` · ${it.variantName}` : ''}
-                        {it.qty > 1 ? ` ×${it.qty}` : ''}
-                      </p>
-                      <p className="text-xs text-muted">
-                        {formatHora(it.orderedAt)} · {money(it.price)}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEliminandoPrePedido(it)}
-                      aria-label={`Eliminar ${it.name} del pre-pedido`}
-                      className="text-muted hover:text-ocupada shrink-0 p-1"
-                    >
-                      <Icon.trash width={16} height={16} />
-                    </button>
-                  </div>
-                ))}
-                {esEncargado ? (
-                  <button
-                    onClick={enviarPrePedido}
-                    disabled={enviandoPrePedido}
-                    className="btn-primary w-full mt-1"
-                  >
-                    {enviandoPrePedido ? 'Enviando…' : 'Enviar pre-pedido a la barra'}
-                  </button>
-                ) : (
-                  <p className="text-xs text-warningText/80">Esperando que el administrador o cajero lo envíe a la barra.</p>
+            {/* Altura FIJA desde que se abre la mesa, este vacia o llena: la
+                tarjeta es sticky y "Productos sugeridos" va justo debajo, asi
+                que cualquier cambio de alto aqui movia el producto que se
+                acababa de tocar (el primer producto la hacia crecer ~200px y
+                el operador tenia que volver a bajar para darle otra vez). Por
+                eso pre-pedido y enviados comparten un solo recuadro con scroll
+                interno, y el total y los botones de abajo estan siempre. */}
+            <div className="relative mb-4">
+              <div ref={enviadosRef} className="h-36 overflow-y-auto scroll-smooth pr-1 space-y-2.5">
+                {itemsPendientes.length === 0 && itemsEnviados.length === 0 && (
+                  <p className="h-full grid place-items-center text-center text-sm text-muted px-4">
+                    Nada agregado todavía. Toca un producto de abajo para empezar el pedido.
+                  </p>
                 )}
-              </div>
-            )}
 
-            {itemsEnviados.length > 0 && (
-              <div className="mb-4">
-                <div className="relative">
-                  <ul ref={enviadosRef} className="space-y-2.5 max-h-32 overflow-y-auto scroll-smooth pr-1">
+                {itemsPendientes.length > 0 && (
+                  <div className="space-y-2.5 bg-warning/10 border border-warning/40 rounded-xl p-3">
+                    <p className="text-xs font-semibold text-warningText flex items-center gap-1.5">
+                      <Icon.bell width={14} height={14} />
+                      Pre-pedido de {[...new Set(itemsPendientes.map((i) => i.createdBy?.name).filter(Boolean))].join(', ') || 'la mesera'}
+                    </p>
+                    {itemsPendientes.map((it) => (
+                      <div key={it.id} className="flex items-center gap-3">
+                        <ItemThumb item={it} />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium truncate">
+                            {it.name}
+                            {it.variantName ? ` · ${it.variantName}` : ''}
+                            {it.qty > 1 ? ` ×${it.qty}` : ''}
+                          </p>
+                          <p className="text-xs text-muted">
+                            {formatHora(it.orderedAt)} · {money(it.price)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEliminandoPrePedido(it)}
+                          aria-label={`Eliminar ${it.name} del pre-pedido`}
+                          className="text-muted hover:text-ocupada shrink-0 p-1"
+                        >
+                          <Icon.trash width={16} height={16} />
+                        </button>
+                      </div>
+                    ))}
+                    {esEncargado ? (
+                      <button
+                        onClick={enviarPrePedido}
+                        disabled={enviandoPrePedido}
+                        className="btn-primary w-full mt-1"
+                      >
+                        {enviandoPrePedido ? 'Enviando…' : 'Enviar pre-pedido a la barra'}
+                      </button>
+                    ) : (
+                      <p className="text-xs text-warningText/80">Esperando que el administrador o cajero lo envíe a la barra.</p>
+                    )}
+                  </div>
+                )}
+
+                {itemsEnviados.length > 0 && (
+                  <ul className="space-y-2.5">
                     {itemsEnviados.map((it) => (
                       <li key={it.id} className="flex items-center gap-3">
                         <ItemThumb item={it} />
@@ -1192,70 +1223,100 @@ export default function NuevaVenta() {
                       </li>
                     ))}
                   </ul>
-
-                  {hayMasArribaEnviados && (
-                    <div className="pointer-events-none absolute top-0 inset-x-0 h-7 bg-gradient-to-b from-surface to-transparent rounded-t-xl" />
-                  )}
-                  {hayMasEnviados && (
-                    <div className="pointer-events-none absolute bottom-0 inset-x-0 h-7 bg-gradient-to-t from-surface to-transparent rounded-b-xl" />
-                  )}
-                  {hayMasArribaEnviados && (
-                    <button
-                      type="button"
-                      onClick={() => enviadosRef.current?.scrollBy({ top: -100, behavior: 'smooth' })}
-                      aria-label="Ver productos anteriores"
-                      className="absolute top-0.5 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-amber text-night
-                                 shadow-lg shadow-amber/50 grid place-items-center animate-bounce"
-                    >
-                      <Icon.chevronDown width={16} height={16} className="rotate-180" />
-                    </button>
-                  )}
-                  {hayMasEnviados && (
-                    <button
-                      type="button"
-                      onClick={() => enviadosRef.current?.scrollBy({ top: 100, behavior: 'smooth' })}
-                      aria-label="Ver más productos enviados"
-                      className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-amber text-night
-                                 shadow-lg shadow-amber/50 grid place-items-center animate-bounce"
-                    >
-                      <Icon.chevronDown width={16} height={16} />
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-baseline justify-between mt-4 pt-4 border-t border-edge">
-                  <span className="text-muted text-sm">Total</span>
-                  <span className="font-semibold">{money(order.total)}</span>
-                </div>
+                )}
               </div>
-            )}
 
-            {moduloDivision && !QR_Y_FIAR_PAUSADOS && order && itemsActivos.length > 0 && (
+              {hayMasArribaEnviados && (
+                <div className="pointer-events-none absolute top-0 inset-x-0 h-7 bg-gradient-to-b from-surface to-transparent rounded-t-xl" />
+              )}
+              {hayMasEnviados && (
+                <div className="pointer-events-none absolute bottom-0 inset-x-0 h-7 bg-gradient-to-t from-surface to-transparent rounded-b-xl" />
+              )}
+              {hayMasArribaEnviados && (
+                <button
+                  type="button"
+                  onClick={() => enviadosRef.current?.scrollBy({ top: -100, behavior: 'smooth' })}
+                  aria-label="Ver productos anteriores"
+                  className="absolute top-0.5 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-amber text-night
+                             shadow-lg shadow-amber/50 grid place-items-center animate-bounce"
+                >
+                  <Icon.chevronDown width={16} height={16} className="rotate-180" />
+                </button>
+              )}
+              {hayMasEnviados && (
+                <button
+                  type="button"
+                  onClick={() => enviadosRef.current?.scrollBy({ top: 100, behavior: 'smooth' })}
+                  aria-label="Ver más productos enviados"
+                  className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-7 h-7 rounded-full bg-amber text-night
+                             shadow-lg shadow-amber/50 grid place-items-center animate-bounce"
+                >
+                  <Icon.chevronDown width={16} height={16} />
+                </button>
+              )}
+            </div>
+            <div className="flex items-baseline justify-between pt-4 border-t border-edge">
+              <span className="text-muted text-sm">Total</span>
+              <span className="font-semibold">{money(order?.total || 0)}</span>
+            </div>
+
+            {/* Los botones de abajo se muestran siempre (deshabilitados mientras
+                no hay nada que cobrar/dividir/vaciar): si aparecieran con el
+                primer producto, la tarjeta creceria y moveria el catalogo. */}
+            {moduloDivision && !QR_Y_FIAR_PAUSADOS && (
               // Cualquier rol: la mesera tambien le enseña el QR a la mesa.
               <button
                 type="button"
                 onClick={() => setQrDivision(true)}
+                disabled={!order || itemsActivos.length === 0}
                 className="btn-ghost h-11 w-full mt-2 text-sm"
               >
                 <Icon.grid width={16} height={16} />
                 QR para dividir la cuenta
               </button>
             )}
-            {puedeCobrar && order && itemsActivos.length > 0 && (
-              <button
-                onClick={abrirCobro}
-                className="btn-ghost h-14 w-full mt-2 border-ocupada/60 hover:bg-ocupada/10"
-              >
-                <Icon.receipt width={18} height={18} className="text-ocupada" />
-                <span className="font-bold text-ink">Cerrar cuenta</span>
-                <span className="text-ocupada font-semibold ml-1">{money(order.total)}</span>
-              </button>
+            {puedeCobrar && (
+              // La comanda aparece AL LADO (misma altura), no debajo: asi la
+              // tarjeta no crece ni mueve el catalogo cuando entra un plato.
+              <div className="flex gap-2 mt-2">
+                <button
+                  onClick={abrirCobro}
+                  disabled={!order || itemsActivos.length === 0}
+                  className={`btn-ghost h-14 flex-1 min-w-0 border-ocupada/60 hover:bg-ocupada/10 ${
+                    paraComanda.length ? 'flex-col !gap-0 leading-tight' : ''
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon.receipt width={18} height={18} className="text-ocupada" />
+                    <span className="font-bold text-ink">Cerrar cuenta</span>
+                  </span>
+                  <span className="text-ocupada font-semibold ml-1">{money(order?.total || 0)}</span>
+                </button>
+                {paraComanda.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={imprimirComanda}
+                    disabled={imprimiendoComanda}
+                    className="btn-ghost h-14 flex-1 min-w-0 flex-col !gap-0 leading-tight border-amber/60 hover:bg-amber/10"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Icon.printer width={18} height={18} className="text-amber" />
+                      <span className="font-bold text-ink uppercase text-sm">Imprimir comanda</span>
+                    </span>
+                    <span className="text-amber text-xs font-semibold">
+                      {paraComanda.reduce((n, i) => n + i.qty, 0)} para cocina
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
-            {table.mostrador && order && (
+            {table.mostrador && (
               // Para cuando el cliente al final no se lleva nada: deja la
               // venta sin efecto en vez de cobrarla en cero o dejarla abierta.
               <button
                 type="button"
                 onClick={() => setVaciando(true)}
+                disabled={!order}
                 className="btn-ghost h-11 w-full mt-2 text-muted hover:text-ocupada"
               >
                 <Icon.trash width={16} height={16} />
@@ -1486,6 +1547,8 @@ export default function NuevaVenta() {
           onVaciar={() => resolverVencida(vencidaActual, 'vaciar')}
         />
       )}
+
+      {comanda && <ComandaModal comanda={comanda} tenant={session?.tenant} onClose={() => setComanda(null)} />}
 
       {recibo && (
         <ReciboModal

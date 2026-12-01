@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { money } from '../lib/api'
 import { Icon } from './Icons'
 import { METHOD_LABEL } from '../lib/paymentMethods'
+import HojaAnimada from './HojaAnimada'
 
 const POR_PAGINA = 8
 // Credito no esta en METHODS (ver lib/paymentMethods.js: el cuadre ciego no
@@ -57,7 +58,7 @@ export default function FacturasDelDia({ facturas, onVer, titulo = 'Facturas de 
       {visibles.length === 0 && (
         <p className="text-sm text-muted py-6 text-center">Ninguna cuenta en esa mesa.</p>
       )}
-      <div>
+      <HojaAnimada pagina={paginaActual} grupo={filtroMesa}>
         {paginaItems.map((f) => (
           <div key={f.id} className="flex items-center gap-3 py-3 border-b border-edge/60 last:border-0">
             <span className="w-11 h-11 rounded-xl bg-raised border border-edge grid place-items-center shrink-0 leading-none">
@@ -124,7 +125,7 @@ export default function FacturasDelDia({ facturas, onVer, titulo = 'Facturas de 
             </button>
           </div>
         ))}
-      </div>
+      </HojaAnimada>
       {totalPaginas > 1 && (
         <div className="flex items-center justify-between gap-3 pt-3 mt-1 border-t border-edge">
           <p className="text-xs text-muted">

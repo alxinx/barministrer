@@ -1,15 +1,25 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
 import { requirePermission } from '../middleware/permissions.js'
+import { requireRole } from '../middleware/auth.js'
+import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
+import { verificarPin } from '../lib/pin.js'
+import { costoDeReceta } from '../lib/costos.js'
+import { avisarTenant } from '../lib/realtime.js'
 import { subirImagenInsumo } from '../lib/r2.js'
 import { UNIDADES, factorConversion, sinConversionFija } from '../lib/unidades.js'
 import { calcularCostoUnidadInventario } from '../lib/costeo.js'
+import { productosAPerdida, responderCostoSospechoso } from '../lib/costoSospechoso.js'
 import { tituloInteligente } from '../lib/texto.js'
 
 export const insumoRoutes = Router()
 // Mismo permiso que ya protege /productos/inventario: un insumo es materia
 // prima de bodega, no catalogo de venta (eso es cajeroEditaCatalogo).
 const adminOnly = requirePermission('cajeroGestionaInventario')
+// Suspender/eliminar un insumo: ADMIN real + PIN, nunca delegable al cajero
+// aunque tenga cajeroGestionaInventario (decision de Alejo, nov-2026) --
+// mismo criterio que suspender/eliminar un producto en catalog.js.
+const soloAdminReal = requireRole('ADMIN')
 
 // --- Unidades (catalogo fijo) -----------------------------------------------
 
@@ -133,9 +143,13 @@ insumoRoutes.post('/insumos/image', adminOnly, async (req, res) => {
 
 insumoRoutes.get('/insumos', async (req, res) => {
   const { categoriaId, proveedorId, search } = req.query
+  // Suspendidos SI vienen (active=false): /insumos los muestra para poder
+  // reactivarlos, y cada selector (Compras, Recetas) los filtra. Eliminados
+  // nunca: solo plataforma los ve.
   const insumos = await prisma.insumo.findMany({
     where: {
       tenantId: req.auth.tenantId,
+      deletedAt: null,
       ...(categoriaId && { categoriaId: String(categoriaId) }),
       ...(proveedorId && { proveedorId: String(proveedorId) }),
       ...(search && { name: { contains: String(search) } }),
@@ -207,6 +221,22 @@ insumoRoutes.post('/insumos', adminOnly, async (req, res) => {
     if (!proveedor) return res.status(400).json({ error: 'El proveedor no existe' })
   }
 
+  // El nombre es unico por bar en la base (eliminados incluidos: el borrado
+  // es suave), asi que se avisa en español antes de que reviente el indice.
+  const mismoNombre = await prisma.insumo.findFirst({
+    where: { tenantId: req.auth.tenantId, name: tituloInteligente(name.trim()) },
+    select: { deletedAt: true, active: true },
+  })
+  if (mismoNombre) {
+    return res.status(409).json({
+      error: mismoNombre.deletedAt
+        ? 'Ya hubo un insumo con ese nombre y fue eliminado. Pide a soporte que lo restaure, o usa otro nombre.'
+        : mismoNombre.active
+          ? 'Ya existe un insumo con ese nombre'
+          : 'Ya existe un insumo suspendido con ese nombre: reactívalo desde Insumos en vez de crear otro',
+    })
+  }
+
   const insumo = await prisma.insumo.create({
     data: {
       tenantId: req.auth.tenantId,
@@ -238,7 +268,9 @@ insumoRoutes.post('/insumos', adminOnly, async (req, res) => {
 })
 
 insumoRoutes.patch('/insumos/:id', adminOnly, async (req, res) => {
-  const existing = await prisma.insumo.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } })
+  const existing = await prisma.insumo.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
+  })
   if (!existing) return res.status(404).json({ error: 'Insumo no encontrado' })
 
   const {
@@ -254,7 +286,9 @@ insumoRoutes.patch('/insumos/:id', adminOnly, async (req, res) => {
     costoCompra,
     proveedorId,
     cantidadPromedioPorUnidad,
-    active,
+    confirmarCostos,
+    // `active` ya no entra por aqui: suspender exige ADMIN real + PIN, ver
+    // PATCH /insumos/:id/suspend. Si llega, se ignora.
   } = req.body || {}
 
   const efectivoInv = unidadInventario ?? existing.unidadInventario
@@ -296,6 +330,20 @@ insumoRoutes.patch('/insumos/:id', adminOnly, async (req, res) => {
     if (!proveedor) return res.status(400).json({ error: 'El proveedor no existe' })
   }
 
+  // Un insumo nuevo no esta en ninguna receta todavia, por eso solo se
+  // revisa al editar. Ver lib/costoSospechoso.js.
+  const tocaCosto =
+    costoCompra !== undefined ||
+    unidadCompra !== undefined ||
+    unidadInventario !== undefined ||
+    cantidadPromedioPorUnidad !== undefined
+  if (tocaCosto && !confirmarCostos && costoUnidadInventario > Number(existing.costoUnidadInventario || 0)) {
+    const productos = await productosAPerdida(req.auth.tenantId, {
+      insumos: new Map([[existing.id, costoUnidadInventario]]),
+    })
+    if (productos.length) return responderCostoSospechoso(res, productos)
+  }
+
   const insumo = await prisma.insumo.update({
     where: { id: existing.id },
     data: {
@@ -315,9 +363,100 @@ insumoRoutes.patch('/insumos/:id', adminOnly, async (req, res) => {
         cantidadPromedioPorUnidad !== undefined) && { costoUnidadInventario }),
       ...(dataCantidadPromedio !== undefined && { cantidadPromedioPorUnidad: dataCantidadPromedio }),
       ...(proveedorId !== undefined && { proveedorId: proveedorId || null }),
-      ...(active !== undefined && { active: Boolean(active) }),
     },
     include: { categoria: true, proveedor: true },
   })
   res.json(insumo)
+})
+
+// --- Suspender / eliminar ----------------------------------------------------
+// Que pasa con las recetas (decision de Alejo, nov-2026): siguen vendiendose
+// en los dos casos, pero antes de confirmar se le muestra al operador cuales
+// cambian y como queda su costo.
+//  - Suspender: el insumo sale de Compras y de "agregar ingrediente", pero
+//    se QUEDA en las recetas que ya lo tienen (siguen descontandolo y su
+//    costo no cambia). Para "ya no lo compramos por ahora".
+//  - Eliminar: sale de las recetas (su costo baja) y desaparece de /insumos.
+//    Borrado suave: kardex, compras y movimientos siguen ahi, y plataforma
+//    lo puede restaurar -- pero vuelve sin las recetas, eso no se rehace.
+//    Como el costo de una venta se calcula con la receta ACTUAL (ver
+//    lib/costos.js), sacarlo de una receta tambien baja el costo de las
+//    ventas pasadas en los reportes.
+
+async function recetasQueLoUsan(tenantId, insumoId) {
+  const recetas = await prisma.recipe.findMany({
+    where: { product: { tenantId, deletedAt: null }, items: { some: { insumoId } } },
+    include: {
+      product: { select: { id: true, name: true, active: true } },
+      items: { include: { insumo: true, variant: true, sourceProduct: { include: { variants: true } } } },
+    },
+    orderBy: { product: { name: 'asc' } },
+  })
+  return recetas.map((r) => ({
+    productId: r.product.id,
+    nombre: r.product.name,
+    activa: r.product.active,
+    precio: Number(r.price),
+    costoActual: costoDeReceta(r.items),
+    costoSinInsumo: costoDeReceta(r.items.filter((i) => i.insumoId !== insumoId)),
+  }))
+}
+
+insumoRoutes.get('/insumos/:id/impacto', soloAdminReal, async (req, res) => {
+  const insumo = await prisma.insumo.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
+    select: { id: true, stock: true, unidadInventario: true },
+  })
+  if (!insumo) return res.status(404).json({ error: 'Insumo no encontrado' })
+  res.json({ stock: insumo.stock, unidadInventario: insumo.unidadInventario, recetas: await recetasQueLoUsan(req.auth.tenantId, insumo.id) })
+})
+
+insumoRoutes.patch('/insumos/:id/suspend', soloAdminReal, async (req, res) => {
+  const { active, pin } = req.body || {}
+  if (typeof active !== 'boolean') return res.status(400).json({ error: 'Falta indicar si se suspende o se reactiva' })
+  if (!pin?.toString().trim()) return res.status(400).json({ error: 'Escribe el PIN' })
+
+  const existing = await prisma.insumo.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
+  })
+  if (!existing) return res.status(404).json({ error: 'Insumo no encontrado' })
+
+  if (await pinLimitExcedido(req, res)) return
+  const encargado = await verificarPin(req.auth.tenantId, pin)
+  if (!encargado) return pinIncorrecto(req, res)
+
+  const insumo = await prisma.insumo.update({
+    where: { id: existing.id },
+    data: { active },
+    include: { categoria: true, proveedor: true },
+  })
+  avisarTenant(req.auth.tenantId, 'inventario:actualizado', {})
+  res.json(insumo)
+})
+
+insumoRoutes.delete('/insumos/:id', soloAdminReal, async (req, res) => {
+  const { pin } = req.body || {}
+  if (!pin?.toString().trim()) return res.status(400).json({ error: 'Escribe el PIN' })
+
+  const existing = await prisma.insumo.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId, deletedAt: null },
+  })
+  if (!existing) return res.status(404).json({ error: 'Insumo no encontrado' })
+
+  if (await pinLimitExcedido(req, res)) return
+  const encargado = await verificarPin(req.auth.tenantId, pin)
+  if (!encargado) return pinIncorrecto(req, res)
+
+  // Todo junto: un insumo eliminado que siguiera en una receta seguiria
+  // descontando stock de algo que ya no existe en /insumos.
+  const [recetas] = await prisma.$transaction([
+    prisma.recipeItem.deleteMany({ where: { insumoId: existing.id, recipe: { product: { tenantId: req.auth.tenantId } } } }),
+    prisma.listaCompraItem.deleteMany({ where: { insumoId: existing.id, tenantId: req.auth.tenantId } }),
+    prisma.insumo.update({
+      where: { id: existing.id },
+      data: { deletedAt: new Date(), deletedById: encargado.id, active: false },
+    }),
+  ])
+  avisarTenant(req.auth.tenantId, 'inventario:actualizado', {})
+  res.json({ ingredientesQuitados: recetas.count })
 })

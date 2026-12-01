@@ -21,7 +21,11 @@ const ITEM_INCLUDE = {
   voidedBy: { select: { id: true, name: true } },
   // recipe.ingredientesRecuperables: para que DevolverModal sepa si ofrecer
   // "¿ya se empezo a preparar?" al anular (ver POST .../void).
-  product: { select: { imageUrl: true, recipe: { select: { ingredientesRecuperables: true } } } },
+  // kind + recipe.preparaEnCocina: la pantalla de venta decide con esto si
+  // hay algo para la comanda de cocina (ver POST /orders/:id/comanda).
+  product: {
+    select: { imageUrl: true, kind: true, recipe: { select: { ingredientesRecuperables: true, preparaEnCocina: true } } },
+  },
 }
 const ORDER_INCLUDE = {
   items: { include: ITEM_INCLUDE, orderBy: { orderedAt: 'asc' } },
@@ -414,6 +418,28 @@ orderRoutes.post('/orders', async (req, res) => {
 // pre-pedido) en vez de ACTIVE. No suma al total ni llega a la barra todavia
 // -- el admin tiene que aprobarlo y enviarlo (POST /orders/:id/send) cuando
 // la mesera llegue a confirmarlo. Esto es decision del dueno del bar.
+// Suspender/eliminar un producto (o apagar su categoria o su presentacion)
+// "lo saca de todos los pedidos de inmediato": eso tiene que valer en el
+// servidor, no solo porque la pantalla ya no lo muestra -- un celular con el
+// catalogo cargado desde antes seguiria vendiendolo. Mismo criterio que
+// `available` en GET /products (producto.active && categoria.active), mas
+// eliminado y presentacion apagada. No es la regla de "nunca bloquear una
+// venta": esa es sobre stock; esto es algo que el dueño apago a proposito.
+// Solo aplica a lo NUEVO: lo que ya estaba en una cuenta o en un pre-pedido
+// antes de suspender se respeta (ya se pidio), por eso no se revisa en
+// /send, en devoluciones ni al dividir.
+function motivoNoDisponible(product, variant) {
+  if (product.deletedAt) return `"${product.name}" fue eliminado del catálogo. Quítalo del pedido.`
+  if (!product.active) return `"${product.name}" está suspendido y ya no se vende. Quítalo del pedido.`
+  if (product.category && !product.category.active) {
+    return `La categoría "${product.category.name}" está apagada: "${product.name}" ya no se vende. Quítalo del pedido.`
+  }
+  if (variant && !variant.active) {
+    return `La presentación "${variant.name}" de "${product.name}" ya no se vende. Quítala del pedido.`
+  }
+  return null
+}
+
 orderRoutes.post('/orders/:id/items', async (req, res) => {
   const order = await prisma.order.findFirst({
     where: { id: req.params.id, tenantId: req.auth.tenantId },
@@ -445,9 +471,11 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
     if (it.variantId) {
       const variant = await prisma.variant.findFirst({
         where: { id: it.variantId, product: { tenantId: req.auth.tenantId } },
-        include: { product: true },
+        include: { product: { include: { category: true } } },
       })
       if (!variant) return res.status(400).json({ error: 'Una presentacion del pedido ya no existe' })
+      const noDisponible = motivoNoDisponible(variant.product, variant)
+      if (noDisponible) return res.status(400).json({ error: noDisponible })
       data.push({
         tenantId: req.auth.tenantId,
         orderId: order.id,
@@ -466,9 +494,11 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
     } else if (it.productId) {
       const product = await prisma.product.findFirst({
         where: { id: it.productId, tenantId: req.auth.tenantId },
-        include: { recipe: true },
+        include: { recipe: true, category: true },
       })
       if (!product?.recipe) return res.status(400).json({ error: 'Ese producto ya no existe' })
+      const noDisponible = motivoNoDisponible(product)
+      if (noDisponible) return res.status(400).json({ error: noDisponible })
       if (status === 'ACTIVE') {
         const faltante = await ingredienteFaltante(product.id, qty)
         if (faltante) return res.status(400).json({ error: faltante })
@@ -591,6 +621,61 @@ orderRoutes.post('/orders/:id/send', puedeGestionarPrePedidos, async (req, res) 
 // devolver algo ya servido -- eso es para lo que de verdad se pidio. Solo
 // acepta items PENDING; uno ya ACTIVE se devuelve con /void, nunca se borra
 // de verdad (ahi si queda el rastro).
+// Comanda de cocina: lo PREPARED con receta marcada preparaEnCocina (un shot
+// o un coctel se sirven en la barra), ya aprobado (ACTIVE), que todavia no
+// salio en ninguna comanda. Un pre-pedido (PENDING) no va: aun no llega a la barra,
+// y si se rechaza la cocina habria preparado algo que nadie va a cobrar.
+// Numero y marca de las lineas en la misma transaccion, con increment
+// atomico (igual que la factura): dos toques a la vez no sacan la misma
+// linea en dos comandas ni repiten numero.
+orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, res) => {
+  const order = await prisma.order.findFirst({
+    where: { id: req.params.id, tenantId: req.auth.tenantId },
+    include: { table: { select: { number: true } } },
+  })
+  if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })
+  if (order.status !== 'OPEN') return res.status(400).json({ error: 'Esta cuenta ya esta cerrada' })
+
+  const resultado = await prisma.$transaction(async (tx) => {
+    const filtro = {
+      orderId: order.id,
+      tenantId: req.auth.tenantId,
+      status: 'ACTIVE',
+      comandaNumber: null,
+      product: { kind: 'PREPARED', recipe: { preparaEnCocina: true } },
+    }
+    const items = await tx.orderItem.findMany({ where: filtro, orderBy: [{ orderedAt: 'asc' }, { id: 'asc' }] })
+    if (!items.length) return null
+    const tenant = await tx.tenant.update({
+      where: { id: req.auth.tenantId },
+      data: { lastComandaNumber: { increment: 1 } },
+    })
+    const numero = tenant.lastComandaNumber
+    // Solo los ids leidos arriba, y todavia en null: si otro toque los marco
+    // entremedio, count no coincide y se aborta en vez de duplicar.
+    const { count } = await tx.orderItem.updateMany({
+      where: { id: { in: items.map((i) => i.id) }, comandaNumber: null },
+      data: { comandaNumber: numero },
+    })
+    if (count !== items.length) throw new Error('COMANDA_CONCURRENTE')
+    return { numero, items }
+  }).catch((e) => {
+    if (e.message === 'COMANDA_CONCURRENTE') return 'concurrente'
+    throw e
+  })
+
+  if (resultado === 'concurrente') return res.status(409).json({ error: 'Otra persona acaba de imprimir esta comanda' })
+  if (!resultado) return res.status(400).json({ error: 'No hay productos nuevos para enviar a cocina en esta cuenta' })
+
+  res.json({
+    numero: resultado.numero,
+    mesa: order.table?.number ?? null, // null = mostrador
+    createdAt: new Date(),
+    impresoPor: req.auth.name || null,
+    items: resultado.items.map((i) => ({ id: i.id, name: i.name, qty: i.qty, orderedAt: i.orderedAt })),
+  })
+})
+
 orderRoutes.delete('/orders/:id/items/:itemId', async (req, res) => {
   const order = await prisma.order.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } })
   if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })

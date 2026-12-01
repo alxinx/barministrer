@@ -3,11 +3,12 @@ import { prisma } from '../lib/prisma.js'
 import { requireRole } from '../middleware/auth.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
-import { diaLocal, rangoValido, sumarDias } from '../lib/fechas.js'
+import { diaLocal, rangoValido, sumarDias, rangoEntreFechas } from '../lib/fechas.js'
 import { crearShiftExpense } from '../lib/shiftExpense.js'
 import { buscarTurnosDelRango } from '../lib/turnosRango.js'
 import { avisarTenant } from '../lib/realtime.js'
 import { revocarQr } from '../lib/cuentas.js'
+import { restantePorCargo } from '../lib/cartera.js'
 
 export const shiftRoutes = Router()
 const cajero = requireRole('ADMIN', 'CAJERO')
@@ -124,24 +125,49 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
   )
 
   // Las ventas/abonos/fiado salen del snapshot del turno (misma fuente que su
-  // cuadre).
+  // cuadre). Efectivo y tarjeta/transferencia son plata que entro al cajon o
+  // al banco, asi que SI incluyen los abonos (y se devuelve aparte cuanto
+  // fue abono, para mostrar de que se compone cada tarjeta).
+  //
+  // El total vendido usa el mismo criterio que "Ventas del turno" y el
+  // "TOTAL VENDIDO" de la tirilla de cierre: lo vendido, fiado incluido. Los
+  // abonos NO: cobran una venta que ya se conto el dia que se fio.
   let efectivo = 0
   let tarjetaTransferencia = 0
   let fiado = 0
+  let totalVentas = 0
+  let abonos = 0
+  let efectivoAbonos = 0
+  let tarjetaAbonos = 0
   turnos.forEach((s, i) => {
     const sales = salesPorTurno[i]
     if (!sales) return
     fiado += sales.fiado || 0
     efectivo += (sales.byMethod?.EFECTIVO || 0) + (sales.abonos?.byMethod?.EFECTIVO || 0)
+    efectivoAbonos += sales.abonos?.byMethod?.EFECTIVO || 0
     for (const m of ['NEQUI', 'TRANSFERENCIA', 'DATAFONO']) {
       tarjetaTransferencia += (sales.byMethod?.[m] || 0) + (sales.abonos?.byMethod?.[m] || 0)
+      tarjetaAbonos += sales.abonos?.byMethod?.[m] || 0
     }
+    totalVentas += sales.totalVentas || 0
+    abonos += sales.abonos?.total || 0
   })
 
   const shiftIds = turnos.map((s) => s.id)
   if (shiftIds.length === 0) {
     return {
-      totales: { totalVentas: 0, efectivo: 0, tarjetaTransferencia: 0, fiado: 0, cuentasFiadas: 0 },
+      totales: {
+        totalVentas: 0,
+        efectivo: 0,
+        tarjetaTransferencia: 0,
+        fiado: 0,
+        cuentasFiadas: 0,
+        cuentasPendientes: 0,
+        fiadoPendiente: 0,
+        abonos: 0,
+        efectivoAbonos: 0,
+        tarjetaAbonos: 0,
+      },
       movimientos: [],
       turnos: [],
     }
@@ -161,9 +187,37 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
       table: { select: { number: true } },
       items: { where: { status: 'ACTIVE' }, select: { name: true, variantName: true, qty: true, price: true } },
       payments: { select: { method: true, amount: true } },
+      charges: { select: { id: true, customerId: true } },
     },
     orderBy: { closedAt: 'desc' },
   })
+
+  // Cuanto de lo fiado en cada cuenta ya se pago con abonos. Los abonos no
+  // dicen a que factura van: se aplican del cargo mas viejo al mas nuevo
+  // (FIFO, ver lib/cartera.js), contra TODA la historia del cliente, no solo
+  // la de este periodo -- un abono de hoy puede estar pagando un fiado del
+  // mes pasado.
+  const clientesFiados = [...new Set(ordenes.flatMap((o) => o.charges.map((c) => c.customerId)))]
+  const restanteCargo = new Map()
+  if (clientesFiados.length > 0) {
+    const [cargosClientes, pagosClientes] = await Promise.all([
+      prisma.customerCharge.findMany({
+        where: { tenantId, customerId: { in: clientesFiados } },
+        select: { id: true, customerId: true, amount: true, createdAt: true },
+      }),
+      prisma.customerPayment.findMany({
+        where: { tenantId, customerId: { in: clientesFiados } },
+        select: { customerId: true, amount: true },
+      }),
+    ])
+    for (const customerId of clientesFiados) {
+      const restantes = restantePorCargo(
+        cargosClientes.filter((c) => c.customerId === customerId),
+        pagosClientes.filter((p) => p.customerId === customerId)
+      )
+      for (const [id, r] of restantes) restanteCargo.set(id, r)
+    }
+  }
 
   const movimientosVenta = ordenes.map((o) => {
     const metodos = [...new Set(o.payments.map((p) => METHOD_LABEL[p.method] || p.method))]
@@ -174,6 +228,12 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
     const montoCredito = o.payments
       .filter((p) => p.method === 'CREDITO')
       .reduce((s, p) => s + Number(p.amount), 0)
+    // Lo que de ese fiado todavia se debe hoy. Una cuenta fiada sin cargo
+    // ligado (no deberia pasar) se toma como pendiente completa, no pagada.
+    const creditoPendiente =
+      montoCredito > 0 && o.charges.length > 0
+        ? Math.min(montoCredito, o.charges.reduce((s, c) => s + (restanteCargo.get(c.id) ?? 0), 0))
+        : montoCredito
     return {
       id: `venta-${o.id}`,
       orderId: o.id,
@@ -185,14 +245,63 @@ async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
       metodo: metodos.length ? metodos.join(' + ') : 'Crédito',
       monto,
       montoCredito,
+      creditoPendiente,
     }
   })
   const cuentasFiadas = movimientosVenta.filter((m) => m.montoCredito > 0).length
+  const cuentasPendientes = movimientosVenta.filter((m) => m.creditoPendiente > 0).length
+  const fiadoPendiente = movimientosVenta.reduce((s, m) => s + m.creditoPendiente, 0)
 
-  const movimientos = movimientosVenta
+  // Abonos a fiado: plata real que entro a caja en estos turnos, con fila
+  // propia para que se vea de donde salio ese efectivo/transferencia (sin
+  // esto solo sumaban en las tarjetas y no aparecian en la tabla).
+  const pagos = await prisma.customerPayment.findMany({
+    where: { tenantId, shiftId: { in: shiftIds } },
+    select: {
+      id: true,
+      createdAt: true,
+      shiftId: true,
+      amount: true,
+      method: true,
+      note: true,
+      customer: { select: { id: true, firstName: true, lastName: true, alias: true } },
+    },
+  })
+  const movimientosAbono = pagos.map((p) => {
+    const nombre = `${p.customer.firstName} ${p.customer.lastName || ''}`.trim()
+    return {
+      id: `abono-${p.id}`,
+      customerPaymentId: p.id,
+      customerId: p.customer.id,
+      hora: p.createdAt,
+      tipo: 'ABONO',
+      ...datosTurno(p.shiftId),
+      descripcion: p.customer.alias ? `${nombre} · ${p.customer.alias}` : nombre,
+      detalle: p.note ? `Abono a fiado · ${p.note}` : 'Abono a fiado',
+      metodo: METHOD_LABEL[p.method] || p.method || '—',
+      monto: Number(p.amount),
+      montoCredito: 0,
+      creditoPendiente: 0,
+    }
+  })
+
+  const movimientos = [...movimientosVenta, ...movimientosAbono].sort(
+    (a, b) => new Date(b.hora) - new Date(a.hora)
+  )
 
   return {
-    totales: { totalVentas: efectivo + tarjetaTransferencia, efectivo, tarjetaTransferencia, fiado, cuentasFiadas },
+    totales: {
+      totalVentas,
+      efectivo,
+      tarjetaTransferencia,
+      fiado,
+      cuentasFiadas,
+      cuentasPendientes,
+      fiadoPendiente,
+      abonos,
+      efectivoAbonos,
+      tarjetaAbonos,
+    },
     movimientos,
     turnos: turnosConNumero.map((turno) => ({
       id: turno.id,
@@ -271,10 +380,85 @@ shiftRoutes.get('/shifts', async (req, res) => {
       closedBy: { select: { id: true, name: true } },
       expenses: true,
     },
-    orderBy: { closedAt: 'desc' },
-    take: 30,
+    // Total: closedAt puede empatar (dos turnos cerrados en el mismo
+    // instante por una importacion), el id desempata.
+    orderBy: [{ closedAt: 'desc' }, { id: 'desc' }],
+    // La tarjeta de Caja solo muestra los ultimos: el resto vive en
+    // /caja/turnos (GET /shifts/historial), con filtros y paginas.
+    take: 7,
   })
   res.json(shifts)
+})
+
+// Historial de turnos cerrados: paginas de 10, filtrable por rango de
+// fechas y por quien abrio / quien cerro. Un turno es del dia LOCAL en que
+// abrio (el del viernes que cierra a las 3 am es del viernes), que es la
+// fecha que muestra la lista: asi lo que se filtra y lo que se ve
+// coinciden. A proposito no usa turnoEnRango (reportes), que tambien mete
+// el turno de la noche anterior si cierra de madrugada -- en una lista eso
+// muestra un "sab 28" al filtrar el 29. El dia local depende de la zona del
+// bar y no cabe en un WHERE: se traen candidatos con colchon de un dia y se
+// filtra y pagina en memoria. Un bar cierra ~1 turno por dia, cientos al
+// año: es un volumen que aguanta.
+const POR_PAGINA = 10
+shiftRoutes.get('/shifts/historial', cajero, async (req, res) => {
+  const tenantId = req.auth.tenantId
+  const { desde, hasta, abrio, cerro } = req.query
+  const conRango = rangoValido(desde, hasta)
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } })
+
+  const where = {
+    tenantId,
+    status: 'CLOSED',
+    ...(abrio && { openedById: String(abrio) }),
+    ...(cerro && { closedById: String(cerro) }),
+  }
+  if (conRango) {
+    const { desde: d, hasta: h } = rangoEntreFechas(desde, hasta)
+    where.openedAt = { gte: d, lte: h }
+  }
+
+  const [candidatos, participantes] = await Promise.all([
+    prisma.shift.findMany({
+      where,
+      include: {
+        openedBy: { select: { id: true, name: true } },
+        closedBy: { select: { id: true, name: true } },
+      },
+      orderBy: [{ closedAt: 'desc' }, { id: 'desc' }],
+    }),
+    // Las opciones del filtro salen de quien de verdad abrio o cerro algun
+    // turno (incluye empleados ya desactivados: sus turnos siguen ahi), no
+    // de la lista de usuarios. Siempre de todo el historial, no del rango,
+    // para que el selector no cambie mientras se filtra.
+    prisma.user.findMany({
+      where: {
+        tenantId,
+        OR: [{ shiftsOpened: { some: { status: 'CLOSED' } } }, { shiftsClosed: { some: {} } }],
+      },
+      select: { id: true, name: true, active: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
+    }),
+  ])
+
+  const filtrados = conRango
+    ? candidatos.filter((t) => {
+        const dia = diaLocal(t.openedAt, tenant.timezone)
+        return dia >= desde && dia <= hasta
+      })
+    : candidatos
+  const total = filtrados.length
+  const paginas = Math.max(1, Math.ceil(total / POR_PAGINA))
+  const pagina = Math.min(paginas, Math.max(1, Math.floor(Number(req.query.pagina)) || 1))
+
+  res.json({
+    turnos: filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA),
+    total,
+    pagina,
+    paginas,
+    porPagina: POR_PAGINA,
+    operadores: participantes,
+  })
 })
 
 // Movimientos de caja por calendario (hoy/ayer/N dias/rango), para la vista

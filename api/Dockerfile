@@ -19,5 +19,15 @@ COPY src ./src
 
 EXPOSE 4000
 
-# db push + seed en cada arranque de desarrollo; en produccion usar prisma migrate deploy
-CMD sh -c "npx prisma db push --accept-data-loss && node prisma/seed.js && npm start"
+# Arranque. En PRODUCCION (NODE_ENV=production) los datos reales no se tocan:
+#  - db push SIN --accept-data-loss: si un cambio de schema implicara perder
+#    datos (borrar/renombrar una columna, cambiar un tipo), Prisma se niega,
+#    el contenedor no arranca y los datos quedan intactos -- una caida
+#    visible en vez de una perdida silenciosa.
+#  - SIN seed: el seed re-creaba en cada deploy los usuarios de prueba
+#    (claves conocidas) si el bar los habia renombrado o cambiado -- escribia
+#    en la base de produccion en cada arranque. Un servidor nuevo desde cero
+#    lo corre a mano una vez (ver despliegue.md).
+# En desarrollo se mantiene todo para iterar rapido. El pendiente de fondo
+# sigue siendo migrar a prisma migrate deploy (ver despliegue.md).
+CMD ["sh", "-c", "if [ \"$NODE_ENV\" = production ]; then npx prisma db push && npm start; else npx prisma db push --accept-data-loss && node prisma/seed.js && npm start; fi"]

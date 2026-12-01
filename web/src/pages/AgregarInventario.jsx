@@ -12,6 +12,7 @@ import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 import { etiquetaCuenta } from '../lib/mesa'
 import { esCantidadEnMedios } from '../lib/recetas'
 import { puedeAjustarStock } from '../lib/permisos'
+import HojaAnimada from '../components/HojaAnimada'
 
 const CLAVE_VISTA = 'licorplus:inventarioVista'
 const FILAS_POR_PAGINA = 20
@@ -218,9 +219,16 @@ export default function AgregarInventario() {
     (paginaSegura + 1) * FILAS_POR_PAGINA
   )
 
-  useEffect(() => {
+  // Cambiar pestaña, categoria o busqueda vuelve a la primera pagina en el
+  // MISMO render (no en un efecto despues): si no, HojaAnimada veria primero
+  // la lista nueva en la pagina vieja y luego un salto "hacia atras", y
+  // animaria como "Anterior" lo que es solo un filtro.
+  const grupoInventario = `${tab}|${[...categoriasActivas].sort().join(',')}|${search}`
+  const [grupoPagina, setGrupoPagina] = useState(grupoInventario)
+  if (grupoPagina !== grupoInventario) {
+    setGrupoPagina(grupoInventario)
     setPagina(0)
-  }, [tab, categoriasActivas, search])
+  }
 
   function cambiarVista(valor) {
     setVista(valor)
@@ -593,7 +601,9 @@ export default function AgregarInventario() {
               </button>
             )}
           </div>
-        ) : vista === 'grid' ? (
+        ) : (
+          <HojaAnimada pagina={paginaSegura} grupo={`${grupoInventario}|${vista}`}>
+          {vista === 'grid' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-x-5 gap-y-3">
             {itemsPagina.map((item) => (
               <InventarioCard
@@ -631,6 +641,8 @@ export default function AgregarInventario() {
               </tbody>
             </table>
           </div>
+          )}
+          </HojaAnimada>
         )}
 
         {visibles.length > FILAS_POR_PAGINA && (
@@ -1548,6 +1560,11 @@ function KardexModal({ kardex, onClose, onPage, onExport }) {
         </button>
       </div>
       {error && <p className="text-sm text-ocupada mb-3" role="alert">{error}</p>}
+      {/* Por fuera del contenedor con scroll: adentro, el recorte de
+          HojaAnimada le quitaria el scroll horizontal a la tabla. "Cargando"
+          queda adentro para que no se desmonte entre paginas (la pagina
+          cambia recien cuando llegan los movimientos nuevos). */}
+      <HojaAnimada pagina={page} grupo={item.id}>
       <div className="border-y border-edge max-h-[55dvh] overflow-auto">
         {loading ? (
           <p className="py-10 text-center text-sm text-muted">Cargando movimientos…</p>
@@ -1586,6 +1603,7 @@ function KardexModal({ kardex, onClose, onPage, onExport }) {
           </table>
         )}
       </div>
+      </HojaAnimada>
       <div className="flex items-center justify-between mt-4">
         <button type="button" className="btn-ghost h-9" onClick={() => onPage('anterior')} disabled={loading || page <= 1}>
           <Icon.chevronLeft width={15} height={15} /> Anterior

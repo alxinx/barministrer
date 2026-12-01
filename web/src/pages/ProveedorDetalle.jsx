@@ -22,6 +22,7 @@ import {
 } from './Compras'
 import { ProveedorForm, TIPO_ID_LABEL, CONDICION_LABEL } from './Proveedores'
 import { useRecargaEnVivo } from '../hooks/useRecargaEnVivo'
+import HojaAnimada from '../components/HojaAnimada'
 
 const FILTROS_COMPRA = [
   { key: 'todas', label: 'Todas' },
@@ -397,6 +398,7 @@ export default function ProveedorDetalle() {
           <p className="px-4 py-10 text-center text-muted text-sm">No hay compras con ese filtro.</p>
         ) : (
           <>
+            <HojaAnimada pagina={paginaActual} grupo={`${filtroCompra}|${buscarCompra}`}>
             <div className="rounded-xl border border-edge overflow-x-auto">
               <table className="w-full text-sm border-collapse">
                 <thead>
@@ -468,6 +470,7 @@ export default function ProveedorDetalle() {
                 </tfoot>
               </table>
             </div>
+            </HojaAnimada>
 
             <div className="flex items-center justify-between gap-3 flex-wrap mt-3">
               <p className="text-xs text-muted">

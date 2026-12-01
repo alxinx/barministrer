@@ -226,11 +226,47 @@ frontend sirve assets con cache agresivo y más de una vez un cambio
 funciona, y que los datos que ya había (mesas, pedidos, usuarios) siguen
 intactos.
 
+## Cómo arranca `api` en producción (cambiado 2026-11-30)
+
+Con `NODE_ENV=production` (lo pone `docker-compose.prod.yml`), el
+contenedor corre `prisma db push` **sin** `--accept-data-loss` y **sin**
+el seed, y luego `npm start`. En desarrollo sigue como antes (flag + seed).
+
+- **Sin `--accept-data-loss`**: si un cambio de schema implicara perder
+  datos (quitar una columna con valores, cambiar un tipo, renombrar),
+  Prisma se niega y el contenedor sale con error en vez de borrar. En
+  los logs se ve `There might be data loss ... Use the --accept-data-loss
+  flag`. **Eso es la protección funcionando, no un bug**: el `api` queda
+  caído pero los datos intactos. Revierte la imagen (vuelve a subir la
+  anterior) y resuelve el cambio de schema aparte, con backup fresco.
+  Nunca agregues el flag "para que arranque".
+- **Sin seed**: antes, cada arranque re-creaba los usuarios de prueba
+  (`admin@`/`caja@`/`mesera@barminister.co`, claves conocidas) si el bar
+  los había renombrado o cambiado — escribía en la base real en cada
+  deploy. Un servidor **nuevo desde cero** sí necesita el seed una vez
+  (crea la cuenta de plataforma):
+  `docker compose --env-file .env.prod -f docker-compose.prod.yml exec api node prisma/seed.js`
+
+Probado el 2026-11-30 contra una copia del dump de producción
+(`db_licorplus_manual_20261130_223805.sql`): arranque completo en modo
+producción → las 36 tablas idénticas (11.113 filas, mismo contenido en
+cada columna original); y con un schema que quitaba `Customer.alias`
+(55 valores) → el contenedor se negó y los 55 valores siguieron ahí.
+
 ## Si el cambio SÍ incluye un cambio de schema (`schema.prisma`)
 
-El Dockerfile de `api` corre `prisma db push --accept-data-loss` contra
-los datos reales de producción apenas el contenedor arranque — sin
-preguntar. Antes de desplegar un cambio de schema:
+El Dockerfile de `api` corre `prisma db push` contra los datos reales de
+producción apenas el contenedor arranque (sin `--accept-data-loss` desde
+2026-11-30, ver arriba). Para ver el SQL exacto que va a correr, contra
+una copia del dump de producción cargada en una base local aparte:
+
+```
+docker exec -w /app barminister_api npx prisma migrate diff \
+  --from-url "mysql://root:<pass-local>@db:3306/<base_copia>" \
+  --to-schema-datamodel prisma/schema.prisma --script
+```
+
+Antes de desplegar un cambio de schema:
 
 1. Revisa el diff exacto de `schema.prisma` (ver paso 0) y confirma qué
    cambia a nivel de columnas/tablas.

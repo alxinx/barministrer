@@ -6,6 +6,7 @@ import PinField from '../components/PinField'
 import RangoFechas from '../components/RangoFechas'
 import SelectorFecha from '../components/SelectorFecha'
 import InsumoForm from '../components/InsumoForm'
+import CostoSospechosoAviso from '../components/CostoSospechosoAviso'
 import ProductoForm from '../components/ProductoForm'
 import ReciboEncabezado from '../components/ReciboEncabezado'
 import ReciboPie from '../components/ReciboPie'
@@ -1301,6 +1302,10 @@ function CompraForm({
   const [confirmandoCambios, setConfirmandoCambios] = useState(false)
 
   const [error, setError] = useState('')
+  // COSTO_SOSPECHOSO de la API (ver lib/costoSospechoso.js): una linea con
+  // un precio que deja algo vendiendose a perdida. Guarda con que reintentar
+  // si el operador confirma que el precio esta bien.
+  const [costoSospechoso, setCostoSospechoso] = useState(null) // { productos, reintentar } | null
   const [avisoValidacion, setAvisoValidacion] = useState('')
   const proveedorSelectRef = useRef(null)
   const proveedorNuevoRef = useRef(null)
@@ -1374,8 +1379,11 @@ function CompraForm({
     const insumosAgregados = new Set(items.filter((it) => it.insumo).map((it) => it.insumo.id))
     const variantesAgregadas = new Set(items.filter((it) => it.variant).map((it) => it.variant.id))
 
+    // Suspendido = "ya no lo compramos": no se ofrece (la API tambien lo
+    // rechaza). Se filtra aqui y no al cargar, para que un borrador viejo que
+    // ya lo tenia lo siga mostrando.
     const insumosMatch = insumos
-      .filter((i) => buscarEntidadTexto(i).includes(term) && !insumosAgregados.has(i.id))
+      .filter((i) => i.active && buscarEntidadTexto(i).includes(term) && !insumosAgregados.has(i.id))
       .slice(0, 5)
       .map((insumo) => ({ insumo, variant: null }))
 
@@ -1400,7 +1408,7 @@ function CompraForm({
 
   const rapidos = useMemo(() => {
     const yaAgregados = new Set(items.filter((it) => it.insumo).map((it) => it.insumo.id))
-    return insumosProveedor.filter((i) => !yaAgregados.has(i.id)).slice(0, 4)
+    return insumosProveedor.filter((i) => i.active && !yaAgregados.has(i.id)).slice(0, 4)
   }, [insumosProveedor, items])
 
   // Estimado inicial de cuanto llega en unidadInventario, para insumos sin
@@ -1699,7 +1707,7 @@ function CompraForm({
     return ''
   }
 
-  function construirBody(accion) {
+  function construirBody(accion, confirmarCostos = false) {
     const body = {
       proveedorId,
       numeroDocumento: numeroDocumento.trim() || null,
@@ -1717,6 +1725,7 @@ function CompraForm({
         cantidadInventarioReal: it.insumo && it.cantidadInventarioReal ? Number(it.cantidadInventarioReal) : null,
       })),
       accion,
+      ...(confirmarCostos && { confirmarCostos: true }),
     }
     if (esNueva) body.pin = pin
     if (accion === 'recibir') {
@@ -1725,7 +1734,13 @@ function CompraForm({
     return body
   }
 
-  async function guardarBorrador() {
+  function atraparCostoSospechoso(err, reintentar) {
+    if (err.error !== 'COSTO_SOSPECHOSO') return false
+    setCostoSospechoso({ productos: err.productos, reintentar })
+    return true
+  }
+
+  async function guardarBorrador(confirmarCostos = false) {
     if (esNueva && !pinValido) return setError('Escribe y verifica el código del empleado')
     const errInfo = errorInfoGeneral()
     if (errInfo) return notificarErrorValidacion(errInfo)
@@ -1735,7 +1750,7 @@ function CompraForm({
     setSaving(true)
     try {
       if (esNueva) {
-        const creada = await api('/compras', { method: 'POST', body: construirBody('guardar') })
+        const creada = await api('/compras', { method: 'POST', body: construirBody('guardar', confirmarCostos) })
         setConfirmandoRecibir(false)
         onCreated(creada)
       } else {
@@ -1750,12 +1765,13 @@ function CompraForm({
             facturaUrl: facturaUrl || null,
             facturaNombre: facturaNombre || null,
             items: construirBody('guardar').items,
+            ...(confirmarCostos && { confirmarCostos: true }),
           },
         })
         onSaved(guardada)
       }
     } catch (err) {
-      setError(err.message)
+      if (!atraparCostoSospechoso(err, () => guardarBorrador(true))) setError(err.message)
     } finally {
       setSaving(false)
     }
@@ -1764,13 +1780,13 @@ function CompraForm({
   // Llamada desde el modal de confirmacion: todo lo demas (proveedor, items,
   // medios de pago) ya paso por erroresParaRecibir antes de que el modal
   // pudiera abrirse -- lo unico que falta resolver aqui es el PIN.
-  async function recibirCompra() {
+  async function recibirCompra(confirmarCostos = false) {
     if (!pinValido) return setError('Escribe y verifica el código del empleado')
     setError('')
     setSaving(true)
     try {
       const recibida = esNueva
-        ? await api('/compras', { method: 'POST', body: construirBody('recibir') })
+        ? await api('/compras', { method: 'POST', body: construirBody('recibir', confirmarCostos) })
         : await api(`/compras/${compraExistente.id}/recibir`, {
             method: 'POST',
             body: { pin, pagos: construirBody('recibir').pagos },
@@ -1779,7 +1795,7 @@ function CompraForm({
       setAccionConfirmacion(null)
       ;(onCreated || onSaved)(recibida)
     } catch (err) {
-      setError(err.message)
+      if (!atraparCostoSospechoso(err, () => recibirCompra(true))) setError(err.message)
     } finally {
       setSaving(false)
     }
@@ -2635,7 +2651,7 @@ function CompraForm({
         </div>
       ) : (
         <div className="flex justify-end gap-3 pt-2">
-          <button type="button" onClick={guardarBorrador} disabled={saving} className="btn-ghost">
+          <button type="button" onClick={() => guardarBorrador()} disabled={saving} className="btn-ghost">
             {saving ? 'Guardando…' : 'Guardar borrador'}
           </button>
           <button type="button" onClick={abrirConfirmarRecibir} disabled={saving} className="btn-primary">
@@ -2671,7 +2687,7 @@ function CompraForm({
               <button type="button" onClick={cancelarConfirmarRecibir} className="btn-ghost flex-1">
                 Cancelar
               </button>
-              <button type="button" onClick={recibirCompra} disabled={!pinValido || saving} className="btn-primary flex-1">
+              <button type="button" onClick={() => recibirCompra()} disabled={!pinValido || saving} className="btn-primary flex-1">
                 {saving ? 'Recibiendo…' : 'Recibir mercancía'}
               </button>
             </div>
@@ -2816,7 +2832,7 @@ function CompraForm({
               </button>
               <button
                 type="button"
-                onClick={accionConfirmacion === 'guardar' ? guardarBorrador : recibirCompra}
+                onClick={() => (accionConfirmacion === 'guardar' ? guardarBorrador() : recibirCompra())}
                 disabled={!pinValido || saving}
                 className="btn-primary min-w-56 justify-center"
               >
@@ -2871,6 +2887,24 @@ function CompraForm({
             </div>
           </section>
         </div>
+      )}
+
+      {costoSospechoso && (
+        <CostoSospechosoAviso
+          productos={costoSospechoso.productos}
+          saving={saving}
+          confirmarLabel="El precio está bien"
+          onCorregir={() => {
+            setCostoSospechoso(null)
+            setConfirmandoRecibir(false)
+            setAccionConfirmacion(null)
+          }}
+          onConfirmar={async () => {
+            const { reintentar } = costoSospechoso
+            setCostoSospechoso(null)
+            await reintentar()
+          }}
+        />
       )}
     </div>
   )

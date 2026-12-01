@@ -100,7 +100,11 @@ importacionRoutes.post('/importacion/insumos', soloAdmin, async (req, res) => {
       const existente = await prisma.insumo.findFirst({
         where: { tenantId: req.auth.tenantId, name: nombre },
       })
-      if (existente) {
+      if (existente?.deletedAt) {
+        // El nombre sigue ocupado (borrado suave): ni se revive en silencio
+        // por una importacion ni se puede crear otro igual.
+        resultados.push({ fila: numeroFila, nombre, estado: 'error', error: 'Ese insumo fue eliminado: pide a soporte que lo restaure' })
+      } else if (existente) {
         await prisma.insumo.update({ where: { id: existente.id }, data: datos })
         resultados.push({ fila: numeroFila, nombre, estado: 'actualizado' })
       } else {

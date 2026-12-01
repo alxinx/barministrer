@@ -50,7 +50,7 @@ export async function formatearTodo(tenantId) {
     await tx.cuentaFinanciera.deleteMany({ where: { tenantId } })
 
     await tx.barTable.updateMany({ where: { tenantId }, data: { status: 'AVAILABLE', groupId: null } })
-    await tx.tenant.update({ where: { id: tenantId }, data: { lastInvoiceNumber: 0 } })
+    await tx.tenant.update({ where: { id: tenantId }, data: { lastInvoiceNumber: 0, lastComandaNumber: 0 } })
   })
 }
 
@@ -80,7 +80,7 @@ export async function formatearMovimientos(tenantId) {
     await tx.variant.updateMany({ where: { product: { tenantId } }, data: { stock: 0 } })
     await tx.insumo.updateMany({ where: { tenantId }, data: { stock: 0 } })
     await tx.barTable.updateMany({ where: { tenantId }, data: { status: 'AVAILABLE', groupId: null } })
-    await tx.tenant.update({ where: { id: tenantId }, data: { lastInvoiceNumber: 0 } })
+    await tx.tenant.update({ where: { id: tenantId }, data: { lastInvoiceNumber: 0, lastComandaNumber: 0 } })
   })
 }
 

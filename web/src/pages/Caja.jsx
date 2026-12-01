@@ -9,6 +9,7 @@ import BigMoneyInput from '../components/BigMoneyInput'
 import PinField from '../components/PinField'
 import { usePinVerificado } from '../hooks/usePinVerificado'
 import ReciboModal from '../components/ReciboModal'
+import ReciboAbonoModal from '../components/ReciboAbonoModal'
 import CerrarCuentaModal from '../components/CerrarCuentaModal'
 import TicketEgresoModal from '../components/TicketEgresoModal'
 import ConsumoDetalleModal from '../components/ConsumoDetalleModal'
@@ -68,6 +69,7 @@ export default function Caja() {
   const [factura, setFactura] = useState(null)
   const [imprimirFactura, setImprimirFactura] = useState(false) // true = viene del boton Imprimir del detalle
   const [detalle, setDetalle] = useState(null)
+  const [reciboAbono, setReciboAbono] = useState(null) // { payment, customer, imprimir }
   const [agregandoEgreso, setAgregandoEgreso] = useState(false)
   const [egresoTicket, setEgresoTicket] = useState(null)
   const [abriendoTurno, setAbriendoTurno] = useState(false)
@@ -293,13 +295,34 @@ export default function Caja() {
     return { from: new Date(), to: new Date() }
   }, [periodo, rangoCustom])
 
+  // Un abono no tiene factura: su documento es el comprobante de abono, que
+  // se arma con el cliente (pagos + saldo) igual que en Cajas y bancos.
+  async function verAbono(m, imprimir) {
+    try {
+      const customer = await api(`/customers/${m.customerId}`)
+      const payment = customer.payments.find((p) => p.id === m.customerPaymentId)
+      if (!payment) throw new Error('No se encontró ese abono')
+      setReciboAbono({ payment, customer, imprimir })
+    } catch (err) {
+      show(err)
+    }
+  }
+
+  function abrirMovimiento(m, imprimir) {
+    if (m.tipo === 'ABONO') return verAbono(m, imprimir)
+    return imprimir ? verFactura(m.orderId) : verDetalle(m.orderId)
+  }
+
   const movimientosVisibles = useMemo(() => {
     if (!movs) return []
     const term = busqueda.trim().toLowerCase()
     return movs.movimientos.filter((m) => {
       if (turnosSeleccionados && !turnosSeleccionados.includes(m.turnoId)) return false
-      if (filtroTipo === 'CREDITO' && !(m.montoCredito > 0)) return false
-      if (filtroTipo === 'VENTA' && m.montoCredito > 0) return false
+      // "En crédito" = lo que todavia se debe; un fiado ya pagado con abonos
+      // cuenta como venta cobrada.
+      if (filtroTipo === 'CREDITO' && !(m.creditoPendiente > 0)) return false
+      if (filtroTipo === 'VENTA' && (m.creditoPendiente > 0 || m.tipo === 'ABONO')) return false
+      if (filtroTipo === 'ABONO' && m.tipo !== 'ABONO') return false
       if (!term) return true
       return m.descripcion.toLowerCase().includes(term) || m.detalle.toLowerCase().includes(term)
     })
@@ -371,7 +394,7 @@ export default function Caja() {
           <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <TarjetaCaja
               icon={Icon.chart}
-              label="Total ventas"
+              label="Total vendido"
               value={movs?.totales.totalVentas || 0}
               tono="amber"
               sub={
@@ -389,26 +412,33 @@ export default function Caja() {
             />
             <TarjetaCaja
               icon={Icon.cash}
-              label="Efectivo"
+              label="Efectivo recibido"
               value={movs?.totales.efectivo || 0}
-              sub={<span>{porcentaje(movs?.totales.efectivo, movs?.totales.totalVentas)}% del total</span>}
+              sub={<DesgloseRecibido total={movs?.totales.efectivo} abonos={movs?.totales.efectivoAbonos} />}
             />
             <TarjetaCaja
               icon={Icon.card}
               label="Tarjeta / Transferencia"
               value={movs?.totales.tarjetaTransferencia || 0}
-              sub={<span>{porcentaje(movs?.totales.tarjetaTransferencia, movs?.totales.totalVentas)}% del total</span>}
+              sub={<DesgloseRecibido total={movs?.totales.tarjetaTransferencia} abonos={movs?.totales.tarjetaAbonos} />}
             />
-            {/* Fiado: vendido pero todavia no cobrado. No entra en "Total
-                ventas" (que es plata recibida), por eso va en su propia tarjeta. */}
+            {/* Fiado: la parte de "Total vendido" que se vendio a credito en
+                el periodo. Lo que ya se pago despues con abonos entra en
+                Efectivo/Tarjeta; aqui solo se aclara cuanto sigue debiendose. */}
             <TarjetaCaja
               icon={Icon.clock}
-              label="En crédito (fiado)"
+              label="Vendido a crédito"
               value={movs?.totales.fiado || 0}
               tono="reservada"
               sub={
                 <span>
-                  {movs?.totales.cuentasFiadas || 0} {movs?.totales.cuentasFiadas === 1 ? 'cuenta' : 'cuentas'} por cobrar
+                  {movs?.totales.cuentasFiadas || 0} {movs?.totales.cuentasFiadas === 1 ? 'cuenta fiada' : 'cuentas fiadas'}
+                  {' · '}
+                  {(movs?.totales.cuentasFiadas || 0) === 0
+                    ? 'nada por cobrar'
+                    : movs.totales.fiadoPendiente > 0
+                      ? `${money(movs.totales.fiadoPendiente)} por cobrar`
+                      : 'todo pagado'}
                 </span>
               }
             />
@@ -445,6 +475,7 @@ export default function Caja() {
                     <option value="TODOS">Todos</option>
                     <option value="VENTA">Ventas</option>
                     <option value="CREDITO">En crédito</option>
+                    <option value="ABONO">Abonos a fiado</option>
                   </select>
                 </div>
                 {(movs?.turnos?.length || 0) > 1 && (
@@ -532,7 +563,7 @@ export default function Caja() {
                   {movimientosVisibles.map((m) => (
                     <tr
                       key={m.id}
-                      onClick={() => verDetalle(m.orderId)}
+                      onClick={() => abrirMovimiento(m, false)}
                       className={`border-b border-edge/60 last:border-b-0 cursor-pointer ${
                         separarTurnos
                           ? TONOS_TURNO[((m.turnoNumero || 1) - 1) % TONOS_TURNO.length].fila
@@ -569,9 +600,9 @@ export default function Caja() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation()
-                            verFactura(m.orderId)
+                            abrirMovimiento(m, true)
                           }}
-                          aria-label="Reimprimir factura"
+                          aria-label={m.tipo === 'ABONO' ? 'Reimprimir comprobante de abono' : 'Reimprimir factura'}
                           className="w-8 h-8 rounded-lg grid place-items-center hover:text-amberText hover:bg-raised transition-colors"
                         >
                           <Icon.receipt width={16} height={16} />
@@ -656,7 +687,11 @@ export default function Caja() {
             />
           )}
 
-          <TurnosAnterioresCard turnos={history} onVer={(id) => navigate(`/caja/turnos/${id}`)} />
+          <TurnosAnterioresCard
+            turnos={history}
+            onVer={(id) => navigate(`/caja/turnos/${id}`)}
+            onVerTodos={() => navigate('/caja/turnos')}
+          />
         </aside>
       </div>
 
@@ -765,6 +800,17 @@ export default function Caja() {
         />
       )}
 
+      {reciboAbono && (
+        <ReciboAbonoModal
+          payment={reciboAbono.payment}
+          customer={reciboAbono.customer}
+          tenant={session?.tenant}
+          autoPrint={reciboAbono.imprimir}
+          abreCajon={false}
+          onClose={() => setReciboAbono(null)}
+        />
+      )}
+
       {detalle && (
         <ConsumoDetalleModal
           order={detalle}
@@ -789,9 +835,21 @@ export default function Caja() {
   )
 }
 
-function porcentaje(valor, total) {
-  if (!total) return '0,0'
-  return ((Math.abs(valor || 0) / total) * 100).toFixed(1).replace('.', ',')
+// "Ventas $X + Abonos $Y": de que se compone lo recibido por un medio. Sin
+// abonos en el periodo queda solo "Ventas $X", para no llenar la tarjeta de
+// ceros.
+function DesgloseRecibido({ total = 0, abonos = 0 }) {
+  return (
+    <span className="text-muted font-medium">
+      Ventas {money(total - abonos)}
+      {abonos > 0 && (
+        <>
+          {' + Abonos '}
+          <span className="text-amberText">{money(abonos)}</span>
+        </>
+      )}
+    </span>
+  )
 }
 
 const TONOS_CAJA = {
@@ -802,20 +860,42 @@ const TONOS_CAJA = {
 }
 
 // Venta con algo fiado (toda o parte) va en naranja (token `reservada`, el
-// mismo de "por resolver" en el plano): esa plata no entro al cajon.
+// mismo de "por resolver" en el plano): esa plata no entro al cajon. Si los
+// abonos del cliente ya la cubrieron (FIFO, del fiado mas viejo al mas
+// nuevo), pasa a verde "Fiado pagado": la plata entro, pero por el abono.
 function TipoMovimiento({ m }) {
-  const enCredito = m.montoCredito > 0
-  const parcial = enCredito && m.montoCredito < m.monto
+  if (m.tipo === 'ABONO') {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-pill border whitespace-nowrap text-amberText border-amber/40 bg-amber/10">
+        <Icon.cash width={11} height={11} />
+        Abono
+      </span>
+    )
+  }
+  const fiado = m.montoCredito > 0
+  const pendiente = m.creditoPendiente ?? m.montoCredito
+  const enCredito = pendiente > 0
+  const fiadoPagado = fiado && !enCredito
+  const abonadoParcial = enCredito && pendiente < m.montoCredito
+  const parcial = enCredito && !abonadoParcial && m.montoCredito < m.monto
   const Ico = enCredito ? Icon.clock : Icon.cash
+  const titulo = fiadoPagado
+    ? `Se fió ${money(m.montoCredito)} y ya lo pagó con abonos`
+    : abonadoParcial
+      ? `Se fió ${money(m.montoCredito)}; falta ${money(pendiente)}`
+      : parcial
+        ? `Fiado ${money(m.montoCredito)} de ${money(m.monto)}`
+        : undefined
   return (
     <span
-      title={parcial ? `Fiado ${money(m.montoCredito)} de ${money(m.monto)}` : undefined}
+      title={titulo}
       className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-pill border whitespace-nowrap ${
         enCredito ? 'text-reservada border-reservada/40 bg-reservada/10' : 'text-libre border-libre/40 bg-libre/10'
       }`}
     >
       <Ico width={11} height={11} />
-      {enCredito ? 'En crédito' : 'Venta'}
+      {fiadoPagado ? 'Fiado pagado' : enCredito ? 'En crédito' : 'Venta'}
+      {abonadoParcial && <span className="font-medium opacity-80">· abonado</span>}
       {parcial && <span className="font-medium opacity-80">· parcial</span>}
     </span>
   )
@@ -865,6 +945,7 @@ function TurnoActualCard({ shift, onPedirCierre }) {
 
 function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedirCierre }) {
   const [viendoDevoluciones, setViendoDevoluciones] = useState(false)
+  const abonos = sales.abonos || { byMethod: {}, total: 0 }
   const cantidadDevoluciones = sales.devolucionesCantidad || 0
   return (
     <section className="card p-5 space-y-4">
@@ -898,6 +979,23 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
             </div>
           )}
         </div>
+        {/* Plata de fiados viejos que entro en este turno: no es venta nueva,
+            pero si esta en el cajon. Sin esta linea, "Efectivo en caja" no
+            salia de sumar lo de arriba. Va siempre, aunque sea en $0. */}
+        <div className="flex items-center justify-between">
+          <span className="text-muted">Abonos recibidos</span>
+          <ValorTurno value={abonos.total} className="font-semibold text-libre" />
+        </div>
+        {abonos.total > 0 && (
+          <div className="pl-3 border-l border-edge space-y-1 text-xs">
+            {METHODS.filter((m) => (abonos.byMethod[m.key] || 0) > 0).map((m) => (
+              <div key={m.key} className="flex items-center justify-between">
+                <span className="text-muted">{m.label}</span>
+                <span className="tabular-nums">{money(abonos.byMethod[m.key])}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {/* Informativa: son lineas anuladas antes de cobrar, ya estan fuera
             de las ventas. Restarlas otra vez descuadraria el cierre. */}
         <div className="flex items-center justify-between gap-3">
@@ -929,7 +1027,16 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
           />
         </div>
       </div>
-      <div className="pt-4 border-t border-edge flex items-center justify-between">
+      {/* La cuenta exacta que hace el sistema (efectivoEsperado), para que el
+          cajero la siga con el dedo: solo lo que entra o sale en efectivo. */}
+      <div className="pt-4 border-t border-edge space-y-1.5 text-xs">
+        <p className="text-muted font-semibold">Cuadre del efectivo</p>
+        <LineaCuadre label="Apertura de caja" value={shift.baseCash} />
+        <LineaCuadre label="+ Ventas en efectivo" value={sales.byMethod.EFECTIVO || 0} />
+        <LineaCuadre label="+ Abonos en efectivo" value={abonos.byMethod.EFECTIVO || 0} />
+        <LineaCuadre label="− Egresos y retiros" value={totalEgresos} negativo />
+      </div>
+      <div className="pt-3 border-t border-edge flex items-center justify-between">
         <span className="text-sm font-semibold">Efectivo en caja</span>
         <ValorTurno value={efectivoEsperado} className="text-2xl font-bold text-amberText" />
       </div>
@@ -941,6 +1048,19 @@ function ResumenTurnoCard({ shift, sales, totalEgresos, efectivoEsperado, onPedi
         <DevolucionesTurnoModal shiftId={shift.id} onClose={() => setViendoDevoluciones(false)} />
       )}
     </section>
+  )
+}
+
+function LineaCuadre({ label, value, negativo = false }) {
+  const resta = negativo && Number(value) > 0
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-muted">{label}</span>
+      <span className={`tabular-nums ${resta ? 'text-ocupada' : ''}`}>
+        {resta ? '-' : ''}
+        {money(value)}
+      </span>
+    </div>
   )
 }
 
@@ -1121,7 +1241,9 @@ function DigitoRodante({ digit, direction }) {
   )
 }
 
-function TurnosAnterioresCard({ turnos, onVer }) {
+// Solo los ultimos 7 (GET /shifts ya los limita): el historial completo,
+// con filtros y paginas, vive en /caja/turnos.
+function TurnosAnterioresCard({ turnos, onVer, onVerTodos }) {
   return (
     <section className="card p-5">
       <h2 className="font-semibold mb-3 flex items-center gap-2">
@@ -1159,6 +1281,9 @@ function TurnosAnterioresCard({ turnos, onVer }) {
               </button>
             )
           })}
+          <button type="button" onClick={onVerTodos} className="btn-ghost w-full mt-3 text-sm">
+            Ver todos los turnos
+          </button>
         </div>
       )}
     </section>

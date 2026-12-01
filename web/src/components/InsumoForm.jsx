@@ -1,8 +1,11 @@
 import { useState } from 'react'
-import { api } from '../lib/api'
+import { api, money } from '../lib/api'
 import { resizeInsumoImage } from '../lib/image'
 import { Icon } from './Icons'
 import MoneyInput from './MoneyInput'
+import CostoSospechosoAviso from './CostoSospechosoAviso'
+import InsumoSuspenderEliminar from './InsumoSuspenderEliminar'
+import { useAuth } from '../context/AuthContext'
 
 const PASOS = [
   { n: 1, label: 'Información general', subtitle: 'Datos básicos del insumo.', icon: Icon.box },
@@ -31,6 +34,10 @@ export default function InsumoForm({
   onProveedorCreado,
 }) {
   const isEdit = Boolean(insumo)
+  const { session } = useAuth()
+  // Suspender/eliminar: ADMIN real, nunca delegable (la API lo exige igual).
+  const esAdminReal = session?.user.role === 'ADMIN'
+  const [accionEstado, setAccionEstado] = useState(null) // 'suspender' | 'eliminar' | null
   const [step, setStep] = useState(1)
 
   const [name, setName] = useState(insumo?.name || nombreInicial || '')
@@ -57,6 +64,9 @@ export default function InsumoForm({
 
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  // Lista que manda la API cuando el costo nuevo deja recetas a perdida
+  // (COSTO_SOSPECHOSO): se muestra para confirmar o volver a corregir.
+  const [costoSospechoso, setCostoSospechoso] = useState(null)
 
   const unidadInv = unidades.find((u) => u.codigo === unidadInventario)
   const unidadCom = unidades.find((u) => u.codigo === unidadCompra)
@@ -83,6 +93,23 @@ export default function InsumoForm({
   const esEspecial = Boolean(
     unidadCom && unidadInv && (unidadCom.factor == null || (unidadCom.magnitud === 'conteo' && unidadInv.magnitud !== 'conteo'))
   )
+
+  // Vista previa del costo traducido a la unidad de inventario y a una
+  // escala que la gente si tiene en la cabeza (kilo, litro). "Gramo a
+  // $9.300" pasa desapercibido; "$9.300.000 el kilo" no -- asi se colo el
+  // error de la Piña (nov-2026).
+  const factorEfectivo = esEspecial ? Number(cantidadPromedioPorUnidad) || null : factor
+  const costoPorInv = factorEfectivo && Number(costoCompra) > 0 ? Number(costoCompra) / factorEfectivo : null
+  const escala =
+    unidadInv?.magnitud === 'masa' ? { nombre: 'kilo', factor: 1000 / unidadInv.factor }
+    : unidadInv?.magnitud === 'volumen' ? { nombre: 'litro', factor: 1000 / unidadInv.factor }
+    : null
+  // "1 g = $9,30", no "1 gramos = $9": la abreviatura del catalogo de
+  // unidades evita el plural, y por debajo de $100 se muestran centavos
+  // (money() redondea a pesos y $9,30 por gramo se veria como $9).
+  const abrev = unidadInv ? unidadInv.nombre.match(/\(([^)]+)\)/)?.[1] || unidadInv.nombre.toLowerCase() : ''
+  const precioFino = (v) =>
+    v < 100 ? `$ ${v.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : money(v)
 
   // Solo los pasos 1 y 2 tienen campos obligatorios; 3 y 4 son opcionales de
   // principio a fin. Se reusa al avanzar con "Siguiente" y otra vez al
@@ -160,8 +187,8 @@ export default function InsumoForm({
     }
   }
 
-  async function submit(e) {
-    e?.preventDefault()
+  async function submit(e, confirmarCostos = false) {
+    e?.preventDefault?.()
     const err = validarPaso(1) || validarPaso(2)
     if (err) {
       setError(err)
@@ -183,6 +210,7 @@ export default function InsumoForm({
       costoCompra: Number(costoCompra) || 0,
       cantidadPromedioPorUnidad: esEspecial ? Number(cantidadPromedioPorUnidad) : null,
       proveedorId: proveedorId || null,
+      ...(confirmarCostos && { confirmarCostos: true }),
     }
 
     setSaving(true)
@@ -192,7 +220,8 @@ export default function InsumoForm({
         : await api('/insumos', { method: 'POST', body })
       onSaved(saved)
     } catch (err) {
-      setError(err.message)
+      if (err.error === 'COSTO_SOSPECHOSO') setCostoSospechoso(err.productos)
+      else setError(err.message)
     } finally {
       setSaving(false)
     }
@@ -453,6 +482,19 @@ export default function InsumoForm({
                   {unidadCom && <p className="text-xs text-muted mt-1.5">El costo se refiere a una unidad de compra ({unidadCom.nombre}).</p>}
                 </div>
 
+                {costoPorInv != null && (
+                  <div className="bg-raised border border-edge rounded-xl p-3" aria-live="polite">
+                    <p className="text-[10px] font-bold tracking-wide text-muted uppercase">Así queda el costo</p>
+                    <p className="text-sm font-semibold mt-1">
+                      1 {abrev} = {precioFino(costoPorInv)}
+                      {escala && escala.factor !== 1 && (
+                        <span className="text-muted font-normal"> · 1 {escala.nombre} = {money(costoPorInv * escala.factor)}</span>
+                      )}
+                    </p>
+                    <p className="text-xs text-muted mt-1">Las recetas usan este costo. Si se ve absurdo, revisa la unidad de compra.</p>
+                  </div>
+                )}
+
                 <div>
                   <label className="label">Proveedor habitual (opcional)</label>
                   {nuevoProveedor ? (
@@ -492,6 +534,26 @@ export default function InsumoForm({
           </div>
         </div>
 
+        {isEdit && esAdminReal && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-4">
+            <p className="text-xs text-muted flex-1 min-w-[12rem]">
+              {insumo.active
+                ? 'Suspenderlo lo saca de Compras y de nuevas recetas sin borrar nada.'
+                : 'Suspendido: no aparece en Compras ni al agregar ingredientes.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setAccionEstado('suspender')}
+              className={`btn-ghost h-9 text-sm ${insumo.active ? 'text-ocupada' : 'text-libre'}`}
+            >
+              {insumo.active ? 'Suspender insumo' : 'Reactivar insumo'}
+            </button>
+            <button type="button" onClick={() => setAccionEstado('eliminar')} className="btn-ghost h-9 text-sm text-ocupada">
+              <Icon.trash width={14} height={14} /> Eliminar
+            </button>
+          </div>
+        )}
+
         <div className="flex gap-3 pt-2">
           {step === 1 ? (
             <button type="button" onClick={onClose} className="btn-ghost flex-1">
@@ -522,6 +584,32 @@ export default function InsumoForm({
           )}
         </div>
       </form>
+
+      {accionEstado && (
+        <InsumoSuspenderEliminar
+          insumo={insumo}
+          accion={accionEstado}
+          onCancel={() => setAccionEstado(null)}
+          // null = eliminado. Las pantallas que editan insumos solo recargan
+          // la lista en onSaved, asi que sirve para los dos casos.
+          onHecho={(actualizado) => onSaved(actualizado || undefined)}
+        />
+      )}
+
+      {costoSospechoso && (
+        <CostoSospechosoAviso
+          productos={costoSospechoso}
+          saving={saving}
+          onCorregir={() => {
+            setCostoSospechoso(null)
+            setStep(2)
+          }}
+          onConfirmar={async () => {
+            await submit(null, true)
+            setCostoSospechoso(null)
+          }}
+        />
+      )}
     </div>
   )
 }

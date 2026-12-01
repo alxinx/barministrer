@@ -417,6 +417,37 @@
     animation: pre-pedido-buzz 5s ease-in-out infinite;
   }
 
+  /* Cambio de pagina en listados (turnos anteriores): la pagina nueva entra
+     desde el lado hacia el que se avanza, como pasar una hoja. Siguiente =
+     entra por la derecha (se desplaza a la izquierda); anterior = al reves.
+     Corto a proposito: es orientacion, no espectaculo. */
+  @keyframes pagina-desde-derecha {
+    from {
+      opacity: 0;
+      transform: translateX(48px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+  @keyframes pagina-desde-izquierda {
+    from {
+      opacity: 0;
+      transform: translateX(-48px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
+  }
+  .animate-pagina-siguiente {
+    animation: pagina-desde-derecha 1000ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .animate-pagina-anterior {
+    animation: pagina-desde-izquierda 1000ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
   /* Mesa seleccionada: un brillo respirando del mismo ambar del contorno, para
      que se note cual mesa esta activa sin tener que buscar el borde fino. */
   @keyframes mesa-seleccionada-shine {

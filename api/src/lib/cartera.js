@@ -37,22 +37,38 @@ function concepto(cargo) {
   return `${detalle} (${fecha})`
 }
 
+// Orden FIFO de los cargos. El id desempata dos cargos del mismo instante
+// para que el reparto salga siempre igual entre consultas.
+function ordenarCargos(charges) {
+  return [...charges].sort(
+    (a, b) => new Date(a.createdAt) - new Date(b.createdAt) || String(a.id).localeCompare(String(b.id))
+  )
+}
+
+// Cuanto le falta por pagar a cada cargo, repartiendo el total abonado del
+// cliente del mas viejo al mas nuevo. Map chargeId -> restante (0 = pagado).
+// Es la misma regla que usa la cartera: una sola forma de decir "que se debe".
+export function restantePorCargo(charges, payments) {
+  let abonado = payments.reduce((s, p) => s + Number(p.amount), 0)
+  const restante = new Map()
+  for (const c of ordenarCargos(charges)) {
+    const monto = Number(c.amount)
+    const cubierto = Math.min(abonado, monto)
+    abonado -= cubierto
+    restante.set(c.id, monto - cubierto)
+  }
+  return restante
+}
+
 export function estadoCartera(customer, ahora = Date.now()) {
-  const cargos = [...customer.charges].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+  const cargos = ordenarCargos(customer.charges)
   const totalCargos = cargos.reduce((s, c) => s + Number(c.amount), 0)
   const totalPagos = customer.payments.reduce((s, p) => s + Number(p.amount), 0)
 
-  let abonado = totalPagos
-  const pendientes = []
-  for (const c of cargos) {
-    const monto = Number(c.amount)
-    if (abonado >= monto) {
-      abonado -= monto
-      continue
-    }
-    pendientes.push({ fecha: c.createdAt, restante: monto - abonado, concepto: concepto(c) })
-    abonado = 0
-  }
+  const restantes = restantePorCargo(cargos, customer.payments)
+  const pendientes = cargos
+    .filter((c) => restantes.get(c.id) > 0)
+    .map((c) => ({ fecha: c.createdAt, restante: restantes.get(c.id), concepto: concepto(c) }))
 
   const balance = totalCargos - totalPagos
   const masViejo = balance > 0 ? pendientes[0]?.fecha : null

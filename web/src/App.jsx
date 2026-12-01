@@ -23,6 +23,7 @@ const Proveedores = lazy(() => import('./pages/Proveedores'))
 const ProveedorDetalle = lazy(() => import('./pages/ProveedorDetalle'))
 const Caja = lazy(() => import('./pages/Caja'))
 const TurnoDetalle = lazy(() => import('./pages/TurnoDetalle'))
+const TurnosHistorial = lazy(() => import('./pages/TurnosHistorial'))
 const Clientes = lazy(() => import('./pages/Clientes'))
 const ClienteDetalle = lazy(() => import('./pages/ClienteDetalle'))
 const Usuarios = lazy(() => import('./pages/Usuarios'))
@@ -126,6 +127,10 @@ export default function App() {
                 <Route
                   path="/caja"
                   element={<Protegida roles={['ADMIN', 'CAJERO']}><Caja /></Protegida>}
+                />
+                <Route
+                  path="/caja/turnos"
+                  element={<Protegida roles={['ADMIN', 'CAJERO']}><TurnosHistorial /></Protegida>}
                 />
                 <Route
                   path="/caja/turnos/:id"

@@ -26,6 +26,11 @@ export default function TirillaTurnoModal({
   onImpreso,
 }) {
   const mismaPersona = shift.closedBy && shift.closedBy.id === shift.openedBy.id
+  // Abonos a fiado: plata que entro en el turno sin ser venta nueva. Sin esta
+  // seccion, el "Esperado" del cuadre quedaba por encima de lo vendido y la
+  // tirilla parecia mostrar plata de mas. Snapshots muy viejos no la traen.
+  const abonos = sales.abonos || { byMethod: {}, total: 0 }
+  const metodosAbono = METHODS.filter((m) => (abonos.byMethod?.[m.key] || 0) > 0)
   const resumenPreparados = preparados?.resumen || []
 
   function lineasTicket() {
@@ -44,6 +49,9 @@ export default function TirillaTurnoModal({
     METHODS.forEach((m) => l.push({ cols: [m.label, money(sales.byMethod[m.key] || 0)] }))
     l.push({ cols: ['Fiado', money(sales.fiado || 0)] })
     l.push({ cols: ['TOTAL VENDIDO', money(sales.totalVentas)], negrita: true })
+    l.push({ raya: true })
+    l.push({ cols: ['Abonos recibidos', money(abonos.total || 0)], negrita: true })
+    metodosAbono.forEach((m) => l.push({ cols: [`  ${m.label}`, money(abonos.byMethod[m.key])] }))
     if (counts.length > 0) {
       l.push({ raya: true })
       l.push({ texto: 'Cuadre de caja', negrita: true })
@@ -136,6 +144,22 @@ export default function TirillaTurnoModal({
             <span>TOTAL VENDIDO</span>
             <span>{money(sales.totalVentas)}</span>
           </div>
+
+          <div className="my-2 border-t border-dashed border-black/40" />
+          <div className="flex justify-between font-bold">
+            <span>Abonos recibidos</span>
+            <span>{money(abonos.total || 0)}</span>
+          </div>
+          {metodosAbono.length > 0 && (
+            <div className="mt-1 space-y-0.5">
+              {metodosAbono.map((m) => (
+                <div key={m.key} className="flex justify-between text-black/70">
+                  <span className="pl-2">{m.label}</span>
+                  <span>{money(abonos.byMethod[m.key])}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           {counts.length > 0 && (
             <>

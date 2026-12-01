@@ -279,7 +279,7 @@ function EstadoInsumo({ insumo }) {
             : 'text-libre border-libre/40 bg-libre/10'
       }`}
     >
-      {!insumo.active ? 'Desactivado' : agotado ? 'Stock bajo' : 'Disponible'}
+      {!insumo.active ? 'Suspendido' : agotado ? 'Stock bajo' : 'Disponible'}
     </span>
   )
 }

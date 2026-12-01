@@ -450,6 +450,9 @@ function RecetaEditor({
   const [permiteVentaSinStock, setPermiteVentaSinStock] = useState(
     product?.recipe?.permiteVentaSinStock ?? true
   )
+  // true por defecto (ver Recipe.preparaEnCocina): sale en la comanda de
+  // cocina. Se apaga en lo que se sirve en la barra (shot, coctel).
+  const [preparaEnCocina, setPreparaEnCocina] = useState(product?.recipe?.preparaEnCocina ?? true)
   const [subiendoImagen, setSubiendoImagen] = useState(false)
 
   const [items, setItems] = useState(() => ingredientesDeReceta(product?.recipe?.items, productos))
@@ -531,6 +534,13 @@ function RecetaEditor({
         despues: permiteVentaSinStock ? 'Sí' : 'No',
       })
     }
+    if (preparaEnCocina !== (product.recipe?.preparaEnCocina ?? true)) {
+      lista.push({
+        campo: 'Preparación en cocina',
+        antes: (product.recipe?.preparaEnCocina ?? true) ? 'Sí' : 'No',
+        despues: preparaEnCocina ? 'Sí' : 'No',
+      })
+    }
 
     const originales = ingredientesDeReceta(product.recipe?.items, productos)
     const porIdOriginal = new Map(originales.map((it) => [claveIngrediente(it), Number(it.qty)]))
@@ -564,6 +574,7 @@ function RecetaEditor({
     price,
     ingredientesRecuperables,
     permiteVentaSinStock,
+    preparaEnCocina,
     items,
     options,
     productos,
@@ -578,8 +589,10 @@ function RecetaEditor({
     const term = buscarInsumo.trim().toLowerCase()
     if (!term) return []
     const yaAgregados = new Set(items.map(claveIngrediente))
+    // Suspendido = no se agrega a recetas nuevas; una receta que ya lo
+    // tiene lo conserva (ver suspender en insumos.js).
     const deInsumos = insumos
-      .filter((i) => i.name.toLowerCase().includes(term))
+      .filter((i) => i.active && i.name.toLowerCase().includes(term))
       .map((insumo) => ({ insumo, qty: 1, detalle: insumo.categoria?.name || 'Insumo' }))
     const deProductos = productos.flatMap((p) =>
       p.variants
@@ -760,6 +773,7 @@ function RecetaEditor({
         // pero nunca decide si sus ingredientes se recuperan al anular.
         ...(esAdminReal && { ingredientesRecuperables }),
         permiteVentaSinStock,
+        preparaEnCocina,
       },
       pin,
     }
@@ -993,6 +1007,31 @@ function RecetaEditor({
                   <span
                     className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full transition-transform ${
                       permiteVentaSinStock ? 'translate-x-5 bg-night' : 'bg-muted'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between bg-raised border border-edge rounded-xl p-3 gap-3">
+                <div>
+                  <p className="text-sm font-medium">Preparación en cocina</p>
+                  <p className="text-xs text-muted mt-0.5">
+                    Activado: al venderlo se habilita “Imprimir comanda” para mandarlo a la cocina. Desactívalo en
+                    lo que se sirve en la barra (shots, cócteles, cubetazos).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreparaEnCocina((v) => !v)}
+                  aria-pressed={preparaEnCocina}
+                  aria-label="Preparación en cocina"
+                  className={`h-7 w-12 rounded-pill relative transition-colors shrink-0 ${
+                    preparaEnCocina ? 'bg-amber' : 'bg-raised border border-edge'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 w-6 h-6 rounded-full transition-transform ${
+                      preparaEnCocina ? 'translate-x-5 bg-night' : 'bg-muted'
                     }`}
                   />
                 </button>

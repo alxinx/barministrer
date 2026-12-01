@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { api, money } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { Icon } from '../components/Icons'
@@ -13,6 +13,10 @@ import { useRecargaEnVivo, AREAS_DINERO } from '../hooks/useRecargaEnVivo'
 export default function TurnoDetalle() {
   const { id } = useParams()
   const navigate = useNavigate()
+  // Si se llego desde el historial (/caja/turnos con filtros), volver ahi
+  // con la misma pagina y filtros; desde la tarjeta de Caja, a Caja.
+  const location = useLocation()
+  const volverA = location.state?.volverA || '/caja'
   const { session } = useAuth()
   const [shift, setShift] = useState(undefined) // undefined = cargando, null = no encontrado
   const [preparados, setPreparados] = useState(null) // { resumen, detalle } o null mientras carga
@@ -61,8 +65,8 @@ export default function TurnoDetalle() {
     return (
       <div className="p-5 md:p-7 max-w-[900px] mx-auto space-y-4">
         <p className="text-sm text-ocupada">{error || 'Turno no encontrado'}</p>
-        <button onClick={() => navigate('/caja')} className="btn-ghost">
-          Volver a caja
+        <button onClick={() => navigate(volverA)} className="btn-ghost">
+          {volverA === '/caja' ? 'Volver a caja' : 'Volver a turnos anteriores'}
         </button>
       </div>
     )
@@ -104,8 +108,8 @@ export default function TurnoDetalle() {
         <div className="flex items-start gap-3">
           <button
             type="button"
-            onClick={() => navigate('/caja')}
-            aria-label="Volver a caja"
+            onClick={() => navigate(volverA)}
+            aria-label={volverA === '/caja' ? 'Volver a caja' : 'Volver a turnos anteriores'}
             className="w-9 h-9 rounded-lg bg-raised border border-edge grid place-items-center text-muted hover:text-ink shrink-0 mt-0.5"
           >
             <Icon.chevronLeft width={18} height={18} />

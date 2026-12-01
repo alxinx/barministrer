@@ -9,6 +9,7 @@ import { avisarTenant } from '../lib/realtime.js'
 import { subirFacturaCompra, esUrlDeFactura } from '../lib/r2.js'
 import { recalcularCostoPonderadoInsumo, recalcularCostoPonderadoVariant, cantidadConvertida } from '../lib/costeo.js'
 import { saldoPorCuenta } from '../lib/saldoCuenta.js'
+import { productosAPerdida, costoUnidadDeLinea, responderCostoSospechoso } from '../lib/costoSospechoso.js'
 
 export const comprasRoutes = Router()
 
@@ -60,6 +61,12 @@ function calcularTotalesItem({ cantidad, precioUnitario, descuento, porcentajeIm
 }
 
 function calcularItemInsumo(raw, insumo) {
+  // Suspender un insumo es "ya no lo compramos": no entra en compras nuevas
+  // ni al editar un borrador. Ver suspender/eliminar en insumos.js.
+  if (insumo.deletedAt) throw badRequest(`"${insumo.name}" fue eliminado: quítalo de la compra`)
+  if (!insumo.active) {
+    throw badRequest(`"${insumo.name}" está suspendido: quítalo de la compra o pide al administrador que lo reactive`)
+  }
   const cantidad = Number(raw.cantidad)
   const precioUnitario = Number(raw.precioUnitario)
   const descuento = Number(raw.descuento || 0)
@@ -195,6 +202,24 @@ function sumarTotales(calculados) {
     }),
     { subtotal: 0, descuento: 0, impuesto: 0, total: 0 }
   )
+}
+
+// Lo que cada linea implica como costo unitario, para la alerta de costo
+// sospechoso (ver lib/costoSospechoso.js). Se revisa al crear o editar la
+// compra, que es donde se escriben precio y cantidad; recibir un borrador
+// ya revisado no vuelve a preguntar.
+async function revisarCostosDeCompra(tenantId, calculados) {
+  const insumos = new Map()
+  const variants = new Map()
+  for (const it of calculados) {
+    if (it.insumo) {
+      const costo = costoUnidadDeLinea(it, it.insumo)
+      if (costo != null) insumos.set(it.insumo.id, Math.max(costo, insumos.get(it.insumo.id) || 0))
+    } else if (it.variant && it.precioUnitario > 0) {
+      variants.set(it.variant.id, Math.max(it.precioUnitario, variants.get(it.variant.id) || 0))
+    }
+  }
+  return productosAPerdida(tenantId, { insumos, variants })
 }
 
 function estadoPagoDe(total, totalPagado) {
@@ -709,6 +734,7 @@ comprasRoutes.post('/compras', async (req, res) => {
     accion,
     pagos,
     pin,
+    confirmarCostos,
   } = req.body || {}
 
   if (!proveedorId) return res.status(400).json({ error: 'Elige un proveedor' })
@@ -750,6 +776,12 @@ comprasRoutes.post('/compras', async (req, res) => {
     createdById: req.auth.userId,
   }
   const itemsParaCrear = calculados.map(({ insumo, variant, ...it }) => it)
+
+  // Antes del PIN: si el operador corrige la linea, no gasta un intento.
+  if (!confirmarCostos) {
+    const productos = await revisarCostosDeCompra(req.auth.tenantId, calculados)
+    if (productos.length) return responderCostoSospechoso(res, productos)
+  }
 
   if (await pinLimitExcedido(req, res)) return
   const encargado = await verificarPin(req.auth.tenantId, pin)
@@ -826,8 +858,17 @@ comprasRoutes.patch('/compras/:id', async (req, res) => {
   if (!compra) return res.status(404).json({ error: 'Compra no encontrada' })
   if (compra.estado !== 'BORRADOR') return res.status(400).json({ error: 'Solo se puede editar una compra en borrador' })
 
-  const { proveedorId, numeroDocumento, fecha, fechaVencimiento, observaciones, facturaUrl, facturaNombre, items } =
-    req.body || {}
+  const {
+    proveedorId,
+    numeroDocumento,
+    fecha,
+    fechaVencimiento,
+    observaciones,
+    facturaUrl,
+    facturaNombre,
+    items,
+    confirmarCostos,
+  } = req.body || {}
 
   if (facturaUrl !== undefined && !esUrlDeFactura(facturaUrl)) {
     return res.status(400).json({ error: 'La URL de la factura no es válida' })
@@ -854,6 +895,10 @@ comprasRoutes.patch('/compras/:id', async (req, res) => {
     }
     totales = sumarTotales(calculados)
     itemsParaCrear = calculados.map(({ insumo, variant, ...it }) => it)
+    if (!confirmarCostos) {
+      const productos = await revisarCostosDeCompra(req.auth.tenantId, calculados)
+      if (productos.length) return responderCostoSospechoso(res, productos)
+    }
   }
 
   try {
@@ -908,6 +953,13 @@ comprasRoutes.post('/compras/:id/recibir', async (req, res) => {
   if (!encargado) return pinIncorrecto(req, res)
 
   const { insumosPorId, variantesPorId } = await catalogosDeItems(req.auth.tenantId, compra.items)
+  // Un borrador viejo puede tener un insumo que se elimino despues: recibirlo
+  // le subiria stock a algo que ya no existe en /insumos. Suspendido si se
+  // deja recibir: la mercancia ya llego, el borrador es de antes.
+  const eliminado = [...insumosPorId.values()].find((i) => i.deletedAt)
+  if (eliminado) {
+    return res.status(400).json({ error: `"${eliminado.name}" fue eliminado: quítalo del borrador antes de recibirlo` })
+  }
 
   try {
     const resultado = await prisma.$transaction(async (tx) => {

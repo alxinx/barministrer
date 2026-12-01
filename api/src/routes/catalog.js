@@ -272,6 +272,9 @@ async function validarIngredientes(tenantId, items) {
       }
       const insumo = await prisma.insumo.findFirst({ where: { id: item.insumoId, tenantId } })
       if (!insumo) return 'Un insumo de la receta ya no existe'
+      // Suspendido si pasa: una receta que ya lo tenia lo conserva (ver
+      // insumos.js); el selector de ingredientes es el que no lo ofrece.
+      if (insumo.deletedAt) return `"${insumo.name}" fue eliminado: quítalo de la receta`
     } else if (item.variantId) {
       // Presentacion sellada: siempre unidades enteras (ver CLAUDE.md).
       if (!Number.isInteger(Number(item.qty)) || Number(item.qty) < 1) {
@@ -390,6 +393,7 @@ catalogRoutes.post('/products', adminOnly, async (req, res) => {
             ...(recipe.permiteVentaSinStock !== undefined && {
               permiteVentaSinStock: Boolean(recipe.permiteVentaSinStock),
             }),
+            ...(recipe.preparaEnCocina !== undefined && { preparaEnCocina: Boolean(recipe.preparaEnCocina) }),
             items: { create: (recipe.items || []).map(datosIngrediente) },
           },
         },
@@ -533,13 +537,15 @@ catalogRoutes.patch('/products/:id', adminOnly, async (req, res) => {
           ...(recipe.permiteVentaSinStock !== undefined && {
             permiteVentaSinStock: Boolean(recipe.permiteVentaSinStock),
           }),
+          ...(recipe.preparaEnCocina !== undefined && { preparaEnCocina: Boolean(recipe.preparaEnCocina) }),
           items: { create: recipe.items.map(datosIngrediente) },
         },
       })
     } else if (
       recipe.price !== undefined ||
       recipe.ingredientesRecuperables !== undefined ||
-      recipe.permiteVentaSinStock !== undefined
+      recipe.permiteVentaSinStock !== undefined ||
+      recipe.preparaEnCocina !== undefined
     ) {
       await prisma.recipe.update({
         where: { id: existing.recipe.id },
@@ -551,6 +557,7 @@ catalogRoutes.patch('/products/:id', adminOnly, async (req, res) => {
           ...(recipe.permiteVentaSinStock !== undefined && {
             permiteVentaSinStock: Boolean(recipe.permiteVentaSinStock),
           }),
+          ...(recipe.preparaEnCocina !== undefined && { preparaEnCocina: Boolean(recipe.preparaEnCocina) }),
         },
       })
     }

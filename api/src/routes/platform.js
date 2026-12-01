@@ -355,6 +355,52 @@ platformRoutes.post('/tenants/:id/productos-eliminados/:productId/restaurar', re
   res.json({ id: restaurado.id, name: restaurado.name })
 })
 
+// Papelera de insumos: mismo criterio que la de productos. Restaurar lo
+// devuelve SUSPENDIDO y sin las recetas de las que salio al eliminarlo (eso
+// no se rehace: el bar decide donde volver a usarlo).
+platformRoutes.get('/tenants/:id/insumos-eliminados', requirePlatformAuth, async (req, res) => {
+  const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id } })
+  if (!tenant) return res.status(404).json({ error: 'Bar no encontrado' })
+
+  const insumos = await prisma.insumo.findMany({
+    where: { tenantId: tenant.id, deletedAt: { not: null } },
+    include: { categoria: { select: { name: true } } },
+    orderBy: [{ deletedAt: 'desc' }, { id: 'asc' }],
+  })
+  // deletedById no es relacion (ver schema): los nombres se buscan aparte.
+  const ids = [...new Set(insumos.map((i) => i.deletedById).filter(Boolean))]
+  const usuarios = ids.length
+    ? await prisma.user.findMany({ where: { id: { in: ids }, tenantId: tenant.id }, select: { id: true, name: true } })
+    : []
+  const nombre = new Map(usuarios.map((u) => [u.id, u.name]))
+  res.json(
+    insumos.map((i) => ({
+      id: i.id,
+      name: i.name,
+      category: i.categoria.name,
+      deletedAt: i.deletedAt,
+      deletedBy: nombre.get(i.deletedById) || null,
+    }))
+  )
+})
+
+platformRoutes.post('/tenants/:id/insumos-eliminados/:insumoId/restaurar', requirePlatformAuth, async (req, res) => {
+  const tenant = await prisma.tenant.findUnique({ where: { id: req.params.id } })
+  if (!tenant) return res.status(404).json({ error: 'Bar no encontrado' })
+
+  const insumo = await prisma.insumo.findFirst({
+    where: { id: req.params.insumoId, tenantId: tenant.id, deletedAt: { not: null } },
+  })
+  if (!insumo) return res.status(404).json({ error: 'Ese insumo no está eliminado o no existe' })
+
+  const restaurado = await prisma.insumo.update({
+    where: { id: insumo.id },
+    data: { deletedAt: null, deletedById: null, active: false },
+  })
+  avisarTenant(tenant.id, 'inventario:actualizado', {})
+  res.json({ id: restaurado.id, name: restaurado.name })
+})
+
 // Borra el bar de verdad: catalogo, plano, turnos, pedidos, todo (cascada
 // por FK, ver onDelete: Cascade en cada modelo con tenantId). A diferencia
 // de suspender (active=false), esto no se puede deshacer, asi que exige que

@@ -13,7 +13,9 @@ import ReciboPie from './ReciboPie'
  * impresora emparejada sale directo por USB sin dialogo, y si el abono fue
  * en efectivo abre el cajon detras del tiquete (igual que una venta).
  */
-export default function ReciboAbonoModal({ payment, customer, tenant, onClose, autoPrint = true }) {
+// abreCajon=false al reimprimir desde el historial: el cajon solo se abre
+// cuando de verdad entra plata, no al sacar una copia.
+export default function ReciboAbonoModal({ payment, customer, tenant, onClose, autoPrint = true, abreCajon = true }) {
   const nombre = `${customer.firstName} ${customer.lastName || ''}`.trim()
 
   function lineasTicket() {
@@ -43,7 +45,7 @@ export default function ReciboAbonoModal({ payment, customer, tenant, onClose, a
       window.print()
       return
     }
-    if (payment.method === 'EFECTIVO') await abrirCajon()
+    if (abreCajon && payment.method === 'EFECTIVO') await abrirCajon()
   }
 
   useEffect(() => {

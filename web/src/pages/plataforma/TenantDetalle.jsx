@@ -115,6 +115,8 @@ export default function TenantDetalle() {
   // puede restaurar de ahi -- ni siquiera el ADMIN del propio bar llega a
   // esto desde /productos, a proposito (ver permiteEliminarProductos arriba).
   const [productosEliminados, setProductosEliminados] = useState([])
+  const [insumosEliminados, setInsumosEliminados] = useState([])
+  const [insumoRestaurado, setInsumoRestaurado] = useState('')
   const [restaurandoId, setRestaurandoId] = useState(null)
   const [restaurado, setRestaurado] = useState('')
 
@@ -129,18 +131,35 @@ export default function TenantDetalle() {
 
   async function cargar() {
     try {
-      const [t, p, pe] = await Promise.all([
+      const [t, p, pe, ie] = await Promise.all([
         platformApi(`/tenants/${id}`),
         platformApi('/rental-plans'),
         platformApi(`/tenants/${id}/productos-eliminados`),
+        platformApi(`/tenants/${id}/insumos-eliminados`),
       ])
       setTenant(t)
       setPlans(p)
       setName(t.name)
       setRentalPlanId(t.rentalPlan?.id || '')
       setProductosEliminados(pe)
+      setInsumosEliminados(ie)
     } catch (err) {
       setError(err.message)
+    }
+  }
+
+  async function restaurarInsumo(insumoId) {
+    setRestaurandoId(insumoId)
+    setError('')
+    try {
+      await platformApi(`/tenants/${id}/insumos-eliminados/${insumoId}/restaurar`, { method: 'POST' })
+      setInsumosEliminados((prev) => prev.filter((i) => i.id !== insumoId))
+      setInsumoRestaurado('Restaurado como suspendido y sin las recetas de las que salió: el admin del bar lo reactiva desde Insumos.')
+      setTimeout(() => setInsumoRestaurado(''), 6000)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setRestaurandoId(null)
     }
   }
 
@@ -724,6 +743,42 @@ export default function TenantDetalle() {
                     disabled={restaurandoId === p.id}
                   >
                     {restaurandoId === p.id ? 'Restaurando…' : 'Restaurar'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {insumosEliminados.length > 0 && (
+          <div className="card p-5 mt-8">
+            <h2 className="font-semibold mb-1">Insumos eliminados</h2>
+            <p className="text-sm text-muted mb-4">
+              El bar ya no los ve en Insumos. Restaurarlos los devuelve suspendidos y sin las recetas de las que
+              salieron al eliminarlos: el bar decide dónde volver a usarlos.
+            </p>
+            {insumoRestaurado && (
+              <p className="text-sm text-libre border border-libre/30 bg-libre/10 rounded-xl px-3 py-2.5 mb-4">
+                {insumoRestaurado}
+              </p>
+            )}
+            <div className="space-y-1">
+              {insumosEliminados.map((i) => (
+                <div key={i.id} className="flex items-center gap-3 py-2.5 border-b border-edge/60 last:border-0">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{i.name}</p>
+                    <p className="text-xs text-muted mt-0.5">
+                      {i.category} · eliminado {formatFecha(i.deletedAt)}
+                      {i.deletedBy ? ` por ${i.deletedBy}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost shrink-0"
+                    onClick={() => restaurarInsumo(i.id)}
+                    disabled={restaurandoId === i.id}
+                  >
+                    {restaurandoId === i.id ? 'Restaurando…' : 'Restaurar'}
                   </button>
                 </div>
               ))}
