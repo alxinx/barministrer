@@ -135,17 +135,22 @@ pwd
 **Vuelve a confirmar `pwd` = `/opt/barministrer`, y sobre todo confirma
 que el prompt es `root@ip-172-31-72-69`, no `apple@...` o el nombre de tu
 Mac.** Este es el error más repetido de todos: correr los comandos del
-servidor en la terminal de la Mac. El entorno local de desarrollo en la
-Mac usa los **mismos nombres de contenedor** (`licorplus_api`,
-`licorplus_db`, `licorplus_web`) que producción, así que un `docker
+servidor en la terminal de la Mac. En producción los
+contenedores son `barminister_api`, `barminister_web` y `licorplus_db`; el
+entorno local de la Mac usa nombres casi iguales (`barminister_api`,
+`barminister_web`, `barminister_db`), así que un `docker
 compose ps` corrido por error en la Mac puede devolver un resultado que
 parece válido pero es tu stack local, no el servidor real. Verifica
 siempre el prompt antes de confiar en cualquier output.
 
 Login a ECR desde el servidor (usa el IAM role de la instancia, no pide
-credenciales):
+credenciales). **Si en esta misma sesión corriste el `source .env.prod` del
+paso 1**, primero quita las credenciales AWS que ese archivo exporta (son
+las del usuario de correo `barminister-ses`, sin permiso sobre ECR): si
+no, el login falla con `AccessDeniedException ... ecr:GetAuthorizationToken`.
 
 ```
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin 211125394239.dkr.ecr.us-east-1.amazonaws.com
 ```
 
@@ -204,7 +209,7 @@ Si actualizaste el backend, revisa los logs para confirmar que levantó
 bien y que el `db push` no reportó ningún cambio destructivo:
 
 ```
-docker logs licorplus_api --tail 50
+docker logs barminister_api --tail 50
 ```
 
 Busca que solo mencione sync/columnas-tablas agregadas ("Your database is
@@ -219,12 +224,21 @@ curl -s -H "Host: app.barministrer.com" http://127.0.0.1/api/
 curl -s -H "Host: app.barministrer.com" http://127.0.0.1/ | head -5
 ```
 
-Y por último, entra a `https://app.barministrer.com` desde el navegador
-con **hard refresh** (Cmd+Shift+R en Mac, Ctrl+Shift+R en Windows — el
-frontend sirve assets con cache agresivo y más de una vez un cambio
-"no se vio" por esto, no por el deploy), confirma que el cambio
+Y por último, entra a `https://app.barministrer.com` desde el navegador,
+confirma que el cambio
 funciona, y que los datos que ya había (mesas, pedidos, usuarios) siguen
 intactos.
+
+### Los navegadores se actualizan solos (desde 2026-12-04)
+
+Ya no hace falta pedirle a nadie Cmd+Shift+R. `index.html` y
+`/version.json` salen sin cache (`web/nginx.conf`) y la app compara su
+build con `/version.json` cada 5 minutos y al volver a la pestaña
+(`web/src/components/ActualizacionApp.jsx`). Si hay versión nueva muestra
+un aviso y se recarga sola, sin cerrar sesión, al cambiar de pantalla o
+tras 3 minutos sin tocar nada (si no hay un modal ni un campo abierto).
+Para comprobar el deploy: `curl -s https://app.barministrer.com/version.json`
+debe cambiar respecto al anterior.
 
 ## 7. Limpiar imágenes viejas (solo después de verificar el paso 6)
 
