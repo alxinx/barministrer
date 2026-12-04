@@ -807,7 +807,9 @@ function etiquetaMovimiento(type) {
 function cantidadMovimiento(item, movimiento) {
   const cantidad = Number(movimiento.qty)
   if (item.kind === 'producto' || movimiento.type === 'ADJUSTMENT') return cantidad
-  return movimiento.type === 'SALE' || movimiento.type === 'WASTE' ? -cantidad : cantidad
+  // InsumoMovement guarda qty siempre positiva: el signo lo da el tipo.
+  const salidas = ['SALE', 'WASTE', 'PURCHASE_VOID']
+  return salidas.includes(movimiento.type) ? -cantidad : cantidad
 }
 
 function Stat({ label, value, detail, icon, onClick, emphasis = false, danger = false, title }) {

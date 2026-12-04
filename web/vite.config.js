@@ -1,8 +1,26 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// Identificador de este build. Va compilado dentro del bundle
+// (__APP_VERSION__) y publicado aparte en /version.json: el navegador
+// compara los dos para saber que hay un deploy nuevo y recargarse solo
+// (ver components/ActualizacionApp.jsx). Una marca de tiempo basta: solo
+// importa que cambie en cada build, y la imagen de Docker no trae .git.
+const APP_VERSION = Date.now().toString(36)
+
+function versionJson() {
+  return {
+    name: 'version-json',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ version: APP_VERSION }) })
+    },
+  }
+}
+
 export default defineConfig(({ command }) => ({
-  plugins: [react()],
+  plugins: [react(), versionJson()],
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   // Solo en el build de produccion: sin console.log/info/debug (no filtrar
   // datos de depuracion en la consola del bar), sin `debugger` y sin
   // comentarios de licencias en el bundle. console.error/warn se quedan: son

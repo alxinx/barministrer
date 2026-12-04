@@ -5,6 +5,7 @@ import { PlatformAuthProvider, usePlatformAuth } from './context/PlatformAuthCon
 import { ShiftProvider } from './context/ShiftContext'
 import Shell from './components/Shell'
 import ModuloNoDisponible from './components/ModuloNoDisponible'
+import ActualizacionApp from './components/ActualizacionApp'
 
 // Cada pantalla es su propio chunk: una mesera solo opera /venta y nunca
 // deberia descargar el codigo de Reportes, Usuarios, Permisos o el editor de
@@ -114,6 +115,7 @@ function Pendiente({ titulo }) {
 export default function App() {
   return (
     <BrowserRouter>
+      <ActualizacionApp />
       <AuthProvider>
         <ShiftProvider>
           <Suspense fallback={<Cargando />}>

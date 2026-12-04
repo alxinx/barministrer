@@ -1125,7 +1125,11 @@ comprasRoutes.post('/compras/:id/anular', async (req, res) => {
             tenantId: req.auth.tenantId,
             variantId: variant.id,
             type: 'PURCHASE_VOID',
-            qty,
+            // StockMovement lleva el signo en qty (SALE -1, PURCHASE +12),
+            // a diferencia de InsumoMovement, donde qty va siempre positiva y
+            // el signo lo da el tipo. Guardarla positiva dejaba la suma de
+            // movimientos 2x por encima del stock real (Torta Latte, dic-2026).
+            qty: -qty,
             compraItemId: item.id,
             createdById: encargado.id,
           },

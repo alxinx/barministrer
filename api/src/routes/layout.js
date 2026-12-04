@@ -211,10 +211,24 @@ layoutRoutes.patch('/tables/:id', async (req, res) => {
     if (bloqueo) return res.status(400).json({ error: bloqueo })
   }
 
+  // Mismo chequeo que al crear: sin esto el indice unico (tenantId, number)
+  // reventaba como error 500 en vez de decirle al admin que el numero ya
+  // esta en uso.
+  const nuevoNumero = number !== undefined ? String(number).trim() : undefined
+  if (nuevoNumero !== undefined) {
+    if (!nuevoNumero) return res.status(400).json({ error: 'La mesa necesita un numero' })
+    const duplicate = await prisma.barTable.findFirst({
+      where: { tenantId: req.auth.tenantId, number: nuevoNumero, id: { not: table.id } },
+    })
+    if (duplicate) {
+      return res.status(400).json({ error: `Ya existe la mesa ${nuevoNumero} en este bar` })
+    }
+  }
+
   const updated = await prisma.barTable.update({
     where: { id: table.id },
     data: {
-      ...(number !== undefined && { number: String(number).trim() }),
+      ...(nuevoNumero !== undefined && { number: nuevoNumero }),
       ...(seats !== undefined && { seats }),
       ...(shape !== undefined && { shape }),
       ...(gridX !== undefined && { gridX }),
