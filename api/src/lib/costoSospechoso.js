@@ -108,9 +108,49 @@ export function costoUnidadDeLinea(item, insumo) {
   return factor ? precio / factor : null
 }
 
+// Segundo criterio del mismo aviso (dic-2026): cuanto mueve el cambio el
+// valor TOTAL del inventario del bar. El de recetas a perdida no alcanza:
+// la Piña de Bohemia infló el inventario de ~$2M a ~$7,4M, y un insumo que
+// todavia no esta en ninguna receta no lo dispara nunca. Tampoco sirve un
+// umbral por insumo (x3 en un insumo de $5.000 es ruido); lo que el dueño
+// ve y le duele es el total. Mira en las dos direcciones: un costo dividido
+// por 1000 esconde plata igual que uno multiplicado la inventa.
+const UMBRAL_CAMBIO_INVENTARIO = 0.2 // 20% del valor total del inventario
+
+// Mismo calculo que el "Valor del inventario" de AgregarInventario.jsx:
+// stock (sin negativos) x costo, productos e insumos.
+async function valorInventario(tenantId) {
+  const [insumos, variantes] = await Promise.all([
+    prisma.insumo.findMany({
+      where: { tenantId, deletedAt: null },
+      select: { stock: true, costoUnidadInventario: true },
+    }),
+    prisma.variant.findMany({
+      where: { product: { tenantId, deletedAt: null } },
+      select: { stock: true, cost: true },
+    }),
+  ])
+  return (
+    insumos.reduce((s, i) => s + Math.max(0, Number(i.stock)) * Number(i.costoUnidadInventario || 0), 0) +
+    variantes.reduce((s, v) => s + Math.max(0, v.stock) * Number(v.cost || 0), 0)
+  )
+}
+
+// Devuelve { antes, despues } si el nuevo costo de un insumo mueve el valor
+// del inventario al menos UMBRAL_CAMBIO_INVENTARIO, o null. Un bar con
+// inventario en $0 (recien montado, nada costeado) no avisa: poner el
+// primer costo no es sospechoso, es configurar.
+export async function cambioValorInventario(tenantId, { stock, costoAntes, costoDespues }) {
+  const delta = Math.max(0, Number(stock)) * (Number(costoDespues) - Number(costoAntes))
+  if (delta === 0) return null
+  const antes = await valorInventario(tenantId)
+  if (antes <= 0 || Math.abs(delta) < antes * UMBRAL_CAMBIO_INVENTARIO) return null
+  return { antes, despues: antes + delta }
+}
+
 // Respuesta comun para insumos y compras: el cliente muestra la lista y, si
 // el operador confirma, reenvia con confirmarCostos: true (mismo patron que
-// EXCEDE_SALDO en cajasBancos.js).
-export function responderCostoSospechoso(res, productos) {
-  return res.status(409).json({ error: 'COSTO_SOSPECHOSO', productos })
+// EXCEDE_SALDO en cajasBancos.js). `inventario` es opcional: { antes, despues }.
+export function responderCostoSospechoso(res, productos, inventario = null) {
+  return res.status(409).json({ error: 'COSTO_SOSPECHOSO', productos, inventario })
 }

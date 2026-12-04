@@ -9,7 +9,7 @@ import { avisarTenant } from '../lib/realtime.js'
 import { subirImagenInsumo } from '../lib/r2.js'
 import { UNIDADES, factorConversion, sinConversionFija } from '../lib/unidades.js'
 import { calcularCostoUnidadInventario } from '../lib/costeo.js'
-import { productosAPerdida, responderCostoSospechoso } from '../lib/costoSospechoso.js'
+import { productosAPerdida, cambioValorInventario, responderCostoSospechoso } from '../lib/costoSospechoso.js'
 import { tituloInteligente } from '../lib/texto.js'
 
 export const insumoRoutes = Router()
@@ -301,7 +301,59 @@ insumoRoutes.patch('/insumos/:id', adminOnly, async (req, res) => {
     cantidadPromedioPorUnidad !== undefined ? cantidadPromedioPorUnidad : existing.cantidadPromedioPorUnidad
   const errorPromedio = validarCantidadPromedio(efectivoInv, efectivoCompra, efectivoPromedio)
   if (errorPromedio) return res.status(400).json({ error: errorPromedio })
-  const efectivoCosto = costoCompra !== undefined ? costoCompra : existing.costoCompra
+
+  // Cambiar unidades con historia (nov-2026, nacio de la Piña de Bohemia):
+  // cada compra guarda cantidad y precio en la unidadCompra que el insumo
+  // tenia ESE dia, sin decir cual. Cambiar la unidad sin tocar esas lineas
+  // hace que "1 kg a $9.300" se relea como "1 g a $9.300" y el inventario
+  // salte x1000 -- y como cada venta recalcula el ponderado desde los lotes,
+  // corregir el costo a mano no dura. Por eso:
+  // - unidadInventario: bloqueada si ya hay movimientos o recetas. Cambiarla
+  //   obligaria a reescribir stock, lotes, movimientos y cada receta.
+  // - unidadCompra entre unidades equivalentes (kg<->g, L<->ml): se permite
+  //   y se convierten las compras guardadas en la misma transaccion, asi el
+  //   valor de cada compra y el costo no se mueven.
+  // - unidadCompra sin conversion exacta (kg<->unidad, unidad<->paquete):
+  //   bloqueada si hay compras; "1 kg" no tiene equivalente exacto en piñas.
+  const cambiaInventario = unidadInventario !== undefined && unidadInventario !== existing.unidadInventario
+  const cambiaCompra = unidadCompra !== undefined && unidadCompra !== existing.unidadCompra
+  if (cambiaInventario) {
+    const [movimientos, recetas] = await Promise.all([
+      prisma.insumoMovement.count({ where: { insumoId: existing.id } }),
+      prisma.recipeItem.count({ where: { insumoId: existing.id } }),
+    ])
+    if (movimientos || recetas) {
+      return res.status(400).json({
+        error: `No se puede cambiar la unidad de inventario de "${existing.name}": ya tiene ${
+          movimientos ? 'movimientos de inventario' : 'recetas que lo usan'
+        } en ${existing.unidadInventario}, y quedarían leídos en la unidad nueva. Si quedó mal creado, crea un insumo nuevo con la unidad correcta.`,
+      })
+    }
+  }
+  let lotesAConvertir = []
+  let factorCambioCompra = null // cuantas unidades nuevas hay en 1 unidad vieja (kg -> g = 1000)
+  if (cambiaCompra) {
+    lotesAConvertir = await prisma.compraItem.findMany({
+      where: { insumoId: existing.id },
+      select: { id: true, cantidad: true, precioUnitario: true },
+    })
+    if (lotesAConvertir.length) {
+      factorCambioCompra = factorConversion(existing.unidadCompra, unidadCompra)
+      if (!factorCambioCompra) {
+        return res.status(400).json({
+          error: `"${existing.name}" ya tiene compras registradas por ${existing.unidadCompra}, y pasar a ${unidadCompra} no tiene una conversión exacta. Solo se puede cambiar entre unidades equivalentes (kilogramo y gramo, litro y mililitro). Si quedó mal creado, crea un insumo nuevo con la unidad correcta.`,
+        })
+      }
+    }
+  }
+
+  // El formulario siempre reenvia el costo que ya tenia: si el operador
+  // cambio solo la unidad, ese costo sigue expresado en la unidad vieja y
+  // se convierte igual que las compras. Si escribio otro costo, manda el suyo
+  // (y si es disparatado, lo ataja el aviso de valor de inventario de abajo).
+  const costoSinTocar = costoCompra === undefined || Number(costoCompra) === Number(existing.costoCompra)
+  let efectivoCosto = costoCompra !== undefined ? costoCompra : existing.costoCompra
+  if (factorCambioCompra && costoSinTocar) efectivoCosto = Number(existing.costoCompra) / factorCambioCompra
   const costoUnidadInventario = calcularCostoUnidadInventario({
     costoCompra: efectivoCosto,
     unidadCompra: efectivoCompra,
@@ -337,35 +389,57 @@ insumoRoutes.patch('/insumos/:id', adminOnly, async (req, res) => {
     unidadCompra !== undefined ||
     unidadInventario !== undefined ||
     cantidadPromedioPorUnidad !== undefined
-  if (tocaCosto && !confirmarCostos && costoUnidadInventario > Number(existing.costoUnidadInventario || 0)) {
-    const productos = await productosAPerdida(req.auth.tenantId, {
-      insumos: new Map([[existing.id, costoUnidadInventario]]),
+  if (tocaCosto && !confirmarCostos) {
+    const costoAntes = Number(existing.costoUnidadInventario || 0)
+    const productos =
+      costoUnidadInventario > costoAntes
+        ? await productosAPerdida(req.auth.tenantId, { insumos: new Map([[existing.id, costoUnidadInventario]]) })
+        : []
+    const inventario = await cambioValorInventario(req.auth.tenantId, {
+      stock: existing.stock,
+      costoAntes,
+      costoDespues: costoUnidadInventario,
     })
-    if (productos.length) return responderCostoSospechoso(res, productos)
+    if (productos.length || inventario) return responderCostoSospechoso(res, productos, inventario)
   }
 
-  const insumo = await prisma.insumo.update({
-    where: { id: existing.id },
-    data: {
-      ...(name !== undefined && { name: tituloInteligente(name.trim()) }),
-      ...(categoriaId !== undefined && { categoriaId }),
-      ...(codigoInterno !== undefined && { codigoInterno: codigoInterno?.trim() || null }),
-      ...(description !== undefined && { description: description?.trim() || null }),
-      ...(imageUrl !== undefined && { imageUrl: imageUrl || null }),
-      ...(unidadInventario !== undefined && { unidadInventario }),
-      ...(unidadCompra !== undefined && { unidadCompra }),
-      ...(stockMinimo !== undefined && { stockMinimo: stockMinimo ? Number(stockMinimo) : null }),
-      ...(ubicacion !== undefined && { ubicacion: ubicacion?.trim() || null }),
-      ...(costoCompra !== undefined && { costoCompra }),
-      ...((costoCompra !== undefined ||
-        unidadCompra !== undefined ||
-        unidadInventario !== undefined ||
-        cantidadPromedioPorUnidad !== undefined) && { costoUnidadInventario }),
-      ...(dataCantidadPromedio !== undefined && { cantidadPromedioPorUnidad: dataCantidadPromedio }),
-      ...(proveedorId !== undefined && { proveedorId: proveedorId || null }),
-    },
-    include: { categoria: true, proveedor: true },
-  })
+  const conversionCompra = factorCambioCompra
+    ? lotesAConvertir.map((lote) =>
+        prisma.compraItem.update({
+          where: { id: lote.id },
+          data: {
+            cantidad: Number(lote.cantidad) * factorCambioCompra,
+            precioUnitario: Number(lote.precioUnitario) / factorCambioCompra,
+          },
+        })
+      )
+    : []
+
+  const [insumo] = await prisma.$transaction([
+    prisma.insumo.update({
+      where: { id: existing.id },
+      data: {
+        ...(name !== undefined && { name: tituloInteligente(name.trim()) }),
+        ...(categoriaId !== undefined && { categoriaId }),
+        ...(codigoInterno !== undefined && { codigoInterno: codigoInterno?.trim() || null }),
+        ...(description !== undefined && { description: description?.trim() || null }),
+        ...(imageUrl !== undefined && { imageUrl: imageUrl || null }),
+        ...(unidadInventario !== undefined && { unidadInventario }),
+        ...(unidadCompra !== undefined && { unidadCompra }),
+        ...(stockMinimo !== undefined && { stockMinimo: stockMinimo ? Number(stockMinimo) : null }),
+        ...(ubicacion !== undefined && { ubicacion: ubicacion?.trim() || null }),
+        ...((costoCompra !== undefined || factorCambioCompra) && { costoCompra: efectivoCosto }),
+        ...((costoCompra !== undefined ||
+          unidadCompra !== undefined ||
+          unidadInventario !== undefined ||
+          cantidadPromedioPorUnidad !== undefined) && { costoUnidadInventario }),
+        ...(dataCantidadPromedio !== undefined && { cantidadPromedioPorUnidad: dataCantidadPromedio }),
+        ...(proveedorId !== undefined && { proveedorId: proveedorId || null }),
+      },
+      include: { categoria: true, proveedor: true },
+    }),
+    ...conversionCompra,
+  ])
   res.json(insumo)
 })
 

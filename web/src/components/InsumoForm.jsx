@@ -64,8 +64,9 @@ export default function InsumoForm({
 
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
-  // Lista que manda la API cuando el costo nuevo deja recetas a perdida
-  // (COSTO_SOSPECHOSO): se muestra para confirmar o volver a corregir.
+  // Lo que manda la API cuando el costo nuevo deja recetas a perdida o mueve
+  // mucho el valor del inventario (COSTO_SOSPECHOSO): { productos, inventario },
+  // se muestra para confirmar o volver a corregir.
   const [costoSospechoso, setCostoSospechoso] = useState(null)
 
   const unidadInv = unidades.find((u) => u.codigo === unidadInventario)
@@ -219,7 +220,7 @@ export default function InsumoForm({
         : await api('/insumos', { method: 'POST', body })
       onSaved(saved)
     } catch (err) {
-      if (err.error === 'COSTO_SOSPECHOSO') setCostoSospechoso(err.productos)
+      if (err.error === 'COSTO_SOSPECHOSO') setCostoSospechoso({ productos: err.productos || [], inventario: err.inventario })
       else setError(err.message)
     } finally {
       setSaving(false)
@@ -597,7 +598,8 @@ export default function InsumoForm({
 
       {costoSospechoso && (
         <CostoSospechosoAviso
-          productos={costoSospechoso}
+          productos={costoSospechoso.productos}
+          inventario={costoSospechoso.inventario}
           saving={saving}
           onCorregir={() => {
             setCostoSospechoso(null)

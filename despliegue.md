@@ -226,6 +226,36 @@ frontend sirve assets con cache agresivo y más de una vez un cambio
 funciona, y que los datos que ya había (mesas, pedidos, usuarios) siguen
 intactos.
 
+## 7. Limpiar imágenes viejas (solo después de verificar el paso 6)
+
+Cada deploy deja en el servidor la imagen anterior sin etiqueta
+(`<none>`), y en una `t4g.small` el disco se llena rápido. Una vez
+confirmado que la versión nueva funciona, borra todo lo que no esté
+usando un contenedor, dejando solo las imágenes de producción en uso
+(`api`, `web` y `mysql` de `db`):
+
+```
+# Revisa el prompt: root@ip-172-31-72-69 (ver paso 3)
+docker images
+docker image prune -a -f
+docker images
+df -h /
+```
+
+- `prune -a` borra **toda** imagen que no use algún contenedor (corriendo
+  o detenido); las de `api`/`web`/`db` no se tocan porque están en uso.
+  Confirma en el segundo `docker images` que siguen ahí las tres.
+- **Nunca** `docker system prune --volumes` ni `docker volume prune`: el
+  volumen de MySQL es la base de datos de producción.
+- Solo después del paso 6, nunca antes: si la versión nueva sale mal, la
+  imagen anterior todavía en disco es la forma más rápida de volver.
+- Si ya limpiaste y hay que revertir, ECR conserva las versiones
+  anteriores (sin etiqueta) por digest: busca la anterior con
+  `aws ecr describe-images --repository-name barministrer-app --region us-east-1 --query 'sort_by(imageDetails,&imagePushedAt)[-2]'`
+  (o `barministrer-web`), bájala con
+  `docker pull 211125394239.dkr.ecr.us-east-1.amazonaws.com/barministrer-app@sha256:...`,
+  etiquétala como `:latest` con `docker tag` y repite el paso 5.
+
 ## Cómo arranca `api` en producción (cambiado 2026-11-30)
 
 Con `NODE_ENV=production` (lo pone `docker-compose.prod.yml`), el
