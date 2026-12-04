@@ -1,4 +1,6 @@
 import 'dotenv/config'
+// Antes que cualquier router: ver lib/asyncErrors.js.
+import './lib/asyncErrors.js'
 import { createServer } from 'http'
 import express from 'express'
 import cors from 'cors'
@@ -101,9 +103,17 @@ app.use('/api', requireAuth, importacionRoutes)
 
 app.use((_req, res) => res.status(404).json({ error: 'Ruta no encontrada' }))
 
-app.use((err, _req, res, _next) => {
-  console.error(err)
-  res.status(500).json({ error: 'Algo fallo en el servidor' })
+app.use((err, req, res, next) => {
+  console.error(`Error en ${req.method} ${req.originalUrl}`, err)
+  // Si la ruta ya alcanzo a responder, no se puede mandar otra respuesta:
+  // Express cierra la conexion.
+  if (res.headersSent) return next(err)
+  // Errores que ya traen su status 4xx (JSON mal formado, cuerpo muy grande):
+  // es culpa de la peticion, no del servidor.
+  if (err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ error: 'La petición no es válida' })
+  }
+  res.status(500).json({ error: 'Algo falló en el servidor. Intenta de nuevo y, si se repite, avisa a soporte.' })
 })
 
 const httpServer = createServer(app)
