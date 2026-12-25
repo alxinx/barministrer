@@ -125,6 +125,11 @@ model Tenant {
   cajeroGestionaDistribucion Boolean @default(false)
   cajeroGestionaUsuarios     Boolean @default(false)
   cajeroAplicaDescuentos     Boolean @default(false)
+  /// Permisos por rol: { CAJERO: { cobra: true, ... }, MESERO: {...} }. Solo
+  /// trae lo que el dueno ha tocado; lo demas sale de las columnas cajero* de
+  /// arriba (que ya no se escriben) o del valor de fabrica. Ver
+  /// api/src/lib/permisos.js.
+  permisosRol Json?
 
   // Modulos activables por tenant: a diferencia de los flags cajero* de
   // arriba (que el ADMIN del bar delega a CAJERO), estos los prende/apaga
@@ -255,6 +260,9 @@ model User {
   pinHash      String? // PIN de 5 digitos para autorizar cortesias y anulaciones
   role         Role     @default(MESERO)
   active       Boolean  @default(true)
+  /// Permisos ajustados a esta persona ({ aplicaDescuentos: true }), por
+  /// encima de los de su rol. Null = los del rol tal cual.
+  permisos     Json?
   createdAt    DateTime @default(now())
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)

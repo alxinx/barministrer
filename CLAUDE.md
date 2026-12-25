@@ -138,7 +138,7 @@ arriba). Reglas acordadas con Alejo en oct-2026:
   con su tipo (`PURCHASE`/`SALE`/`VOID_RESTORE`/`WASTE`) — nunca se sobrescribe
   el stock a mano, siempre es un movimiento más.
 - **Merma/pérdida manual** (unidad rota, vencida): modal dentro de "Ver
-  productos", solo ADMIN real (no delegable con `cajeroGestionaInventario`) y
+  productos", solo ADMIN real (no delegable) y
   pide PIN. A diferencia de la venta, **sí tiene techo**: nunca se puede mermar
   más de lo que hay en stock. Genera un `ShiftExpense` tipo `GASTO` automático
   por `cantidad × costo unitario` (nunca el precio de venta) y requiere turno
@@ -232,7 +232,7 @@ usa hielo y el whisky no usa limón.
   número — no se rellena hacia atrás.
 - **Descuentos al cerrar:** escondido igual que la cortesía (triple clic,
   ahora sobre el número de "Total a cobrar"), y solo lo puede usar el ADMIN o
-  un cajero con `cajeroAplicaDescuentos`. No es un porcentaje: se edita
+  quien tenga el permiso `aplicaDescuentos`. No es un porcentaje: se edita
   directamente el valor que se va a cobrar, y la diferencia contra el total de
   los items es el descuento. Se reparte entre las líneas según la utilidad de
   cada una (precio − costo): el producto que más margen deja absorbe más del
@@ -313,28 +313,31 @@ El bar opera de noche con poca luz. Interfaz **oscura**, tokens en
   se acabe primero).
 - Mutaciones de configuración: solo ADMIN. Mutaciones de operación (estado de
   mesa): cualquier rol. La distinción está en `PATCH /tables/:id`.
-- **Permisos delegables:** por defecto catálogo, inventario, distribución,
-  usuarios y descuentos son solo-ADMIN. El dueño puede prenderle cada uno a
-  CAJERO puntualmente desde `/configuracion/permisos`
-  (`Tenant.cajeroEditaCatalogo` / `cajeroGestionaInventario` /
-  `cajeroGestionaDistribucion` / `cajeroGestionaUsuarios` /
-  `cajeroAplicaDescuentos`, todos `false` por defecto). El middleware
-  `requirePermission(flag)` deja pasar a ADMIN siempre; a CAJERO solo si su
-  tenant tiene ese flag en `true`. Aunque se le delegue usuarios, un cajero
-  **nunca** puede crear ni tocar una cuenta ADMIN — evita que un permiso
-  puntual se use para escalar a dueño. La página de permisos misma es siempre
-  ADMIN real, nunca delegable (si no, un cajero podría otorgarse más acceso a
-  sí mismo).
-- **Subpermisos (nov-2026):** un permiso puede tener hijos que se prenden por
-  aparte y **solo cuentan si el padre también está prendido**
-  (`requireSubpermiso(padre, hijo)` / `tieneSubpermiso`). Hoy, bajo
-  `cajeroGestionaInventario`:
-  - `cajeroPagaCompras`: registrar pagos a proveedores y anular compras ya
-    recibidas. Sin él, el cajero carga y recibe compras solo a crédito.
-  - `cajeroAjustaStock`: ajustar el conteo físico de productos e insumos.
-  Ambos `false` por defecto. La **merma** sigue siendo solo ADMIN real.
-  Todo lo que mueva plata de caja o cambie lo que el sistema cree que hay
-  debe ir como subpermiso, no colgado del permiso amplio.
+- **Permisos (dic-2026):** el catálogo único está en `api/src/lib/permisos.js`.
+  ADMIN los tiene todos. Para CAJERO y MESERO se resuelven en capas y gana la
+  más específica: valor de fábrica del rol → lo que el dueño fijó para ese rol
+  (`Tenant.permisosRol`) → lo que le ajustó a esa persona (`User.permisos`).
+  De fábrica el mesero toma pedidos y devuelve productos; el cajero además
+  cobra, aprueba pre-pedidos, maneja caja y clientes. Se configuran en `/configuracion/permisos`.
+  - En rutas: `requirePermission(clave)`, `requireAlguno([claves])` o
+    `tienePermiso(req.auth, clave)`; en pantalla: `puede(session, clave)`.
+    **Nunca preguntar por el rol** para algo delegable. `requireRole('ADMIN')`
+    queda solo para lo que no se delega.
+  - Permiso nuevo: se agrega en `lib/permisos.js` (API) y su texto en
+    `GRUPOS_PERMISOS` (`web/src/lib/permisos.js`). Sin `fabrica`, nace apagado.
+  - **Subpermisos** (`padre`): solo cuentan si el padre también está prendido.
+    Todo lo que mueva plata de caja o cambie lo que el sistema cree que hay
+    debe ir como subpermiso, no colgado del permiso amplio.
+  - **Nunca delegables:** la página de permisos misma (un delegado se daría más
+    acceso), la merma, la importación, suspender/eliminar productos y el cupo
+    de fiado.
+  - Quien gestiona usuarios por delegación nunca toca una cuenta ADMIN ni una
+    con permisos que él no tiene: le bastaría cambiarle la clave y entrar con
+    ella. Cambiar el rol de alguien borra sus ajustes personales.
+  - El **PIN de encargado** sigue siendo de ADMIN o CAJERO, así un mesero tenga
+    permiso de cobrar.
+  - Las columnas `Tenant.cajero*` ya no se escriben: solo se leen como valor
+    heredado mientras el dueño no toque ese permiso. No agregar nuevas.
 
 ## Paginación
 

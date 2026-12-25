@@ -1,13 +1,18 @@
 import bcrypt from 'bcryptjs'
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requireRole } from '../middleware/auth.js'
+import { requireAlguno, requirePermission } from '../middleware/permissions.js'
 import { resolverCuentaPago } from '../lib/cuentaPago.js'
 import { avisarTenant } from '../lib/realtime.js'
 import { DIAS_MORA, INCLUDE_CARTERA, estadoCartera } from '../lib/cartera.js'
 
 export const customerRoutes = Router()
-const puedeGestionar = requireRole('ADMIN', 'CAJERO')
+const puedeGestionar = requirePermission('gestionaClientes')
+// Fiar al cobrar obliga a buscar al cliente, crearlo si es nuevo y ponerle
+// PIN: quien cobra lo necesita aunque no entre al modulo de clientes.
+const gestionaOCobra = requireAlguno(['gestionaClientes', 'cobra'])
+// Caja y Cajas y bancos muestran de quien es cada abono.
+const puedeConsultar = requireAlguno(['gestionaClientes', 'cobra', 'manejaCaja', 'gestionaCajasBancos'])
 
 function saldo(customer) {
   const cargos = customer.charges.reduce((sum, c) => sum + Number(c.amount), 0)
@@ -27,7 +32,7 @@ function conSaldo(customer) {
 
 // --- Listado y detalle ------------------------------------------------------
 
-customerRoutes.get('/customers', puedeGestionar, async (req, res) => {
+customerRoutes.get('/customers', gestionaOCobra, async (req, res) => {
   const { search } = req.query
   const customers = await prisma.customer.findMany({
     where: {
@@ -80,7 +85,7 @@ customerRoutes.get('/customers/cobranza', puedeGestionar, async (req, res) => {
   res.json({ diasMora: DIAS_MORA, porRecaudar, deudores, enMora })
 })
 
-customerRoutes.get('/customers/:id', puedeGestionar, async (req, res) => {
+customerRoutes.get('/customers/:id', puedeConsultar, async (req, res) => {
   const customer = await prisma.customer.findFirst({
     where: { id: req.params.id, tenantId: req.auth.tenantId },
     include: {
@@ -101,7 +106,7 @@ customerRoutes.get('/customers/:id', puedeGestionar, async (req, res) => {
 // --- Crear y editar ----------------------------------------------------------
 // Cualquiera que gestione clientes puede crearlos y editar sus datos basicos,
 // pero habilitar credito (y su tope) es una decision de confianza: solo ADMIN.
-customerRoutes.post('/customers', puedeGestionar, async (req, res) => {
+customerRoutes.post('/customers', gestionaOCobra, async (req, res) => {
   const { firstName, lastName, alias, idNumber, email, whatsapp, creditEnabled, creditLimit } = req.body || {}
   if (!firstName?.trim()) return res.status(400).json({ error: 'El cliente necesita un nombre' })
   if ((creditEnabled !== undefined || creditLimit !== undefined) && req.auth.role !== 'ADMIN') {
@@ -256,7 +261,7 @@ customerRoutes.post('/customers/:id/payments', puedeGestionar, async (req, res) 
 // --- PIN del cliente (fiado de una parte en una cuenta dividida) --------------
 // Lo escribe el propio cliente en la pantalla de caja. 4 digitos, guardado con
 // bcrypt. Asignarlo o cambiarlo desbloquea el PIN si estaba bloqueado.
-customerRoutes.put('/customers/:id/pin', puedeGestionar, async (req, res) => {
+customerRoutes.put('/customers/:id/pin', gestionaOCobra, async (req, res) => {
   const pin = String(req.body?.pin ?? '')
   if (!/^\d{4}$/.test(pin)) return res.status(400).json({ error: 'El PIN del cliente son 4 dígitos' })
   const customer = await prisma.customer.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } })

@@ -12,7 +12,7 @@ const SECTORES = [
     to: '/configuracion/permisos',
     icon: Icon.crown,
     titulo: 'Permisos',
-    descripcion: 'Dale a cajero acceso puntual a algo que hoy es solo tuyo.',
+    descripcion: 'Qué puede hacer cada rol, y ajustes para una persona en particular.',
   },
   {
     to: '/configuracion/implementacion',

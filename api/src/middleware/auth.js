@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken'
 import { prisma } from '../lib/prisma.js'
+import { SELECT_PERMISOS_TENANT, permisosEfectivos } from '../lib/permisos.js'
 
 // Sin JWT_SECRET el servidor no arranca, nunca firma con un valor por
 // defecto: ese fallback era un secreto publico (cualquiera pudo leer este
@@ -8,6 +9,26 @@ import { prisma } from '../lib/prisma.js'
 const SECRET = process.env.JWT_SECRET
 if (!SECRET) {
   throw new Error('Falta JWT_SECRET en el entorno. Definelo antes de arrancar la API.')
+}
+
+const SELECT_SESION = {
+  id: true,
+  tenantId: true,
+  role: true,
+  name: true,
+  active: true,
+  permisos: true,
+  tenant: { select: { active: true, ...SELECT_PERMISOS_TENANT } },
+}
+
+function authDe(user) {
+  return {
+    userId: user.id,
+    tenantId: user.tenantId,
+    role: user.role,
+    name: user.name,
+    permisos: permisosEfectivos(user, user.tenant),
+  }
 }
 
 export function signToken(user) {
@@ -24,16 +45,16 @@ export async function verifyToken(token) {
   const payload = jwt.verify(token, SECRET)
   const user = await prisma.user.findUnique({
     where: { id: payload.sub },
-    select: { id: true, tenantId: true, role: true, name: true, active: true, tenant: { select: { active: true } } },
+    select: SELECT_SESION,
   })
   if (!user?.active || !user.tenant.active || user.tenantId !== payload.tenantId) {
     throw new Error('La sesion expiro. Vuelve a entrar.')
   }
-  return { userId: user.id, tenantId: user.tenantId, role: user.role, name: user.name }
+  return authDe(user)
 }
 
 /**
- * Inyecta req.auth = { userId, tenantId, role } desde el estado actual de la
+ * Inyecta req.auth = { userId, tenantId, role, name, permisos } desde el estado actual de la
  * cuenta. El tenant del token debe coincidir; ni el cliente ni un claim viejo
  * pueden cambiar el tenant o conservar un rol que ya fue retirado.
  *
@@ -57,24 +78,12 @@ export async function requireAuth(req, res, next) {
   try {
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
-      select: {
-        id: true,
-        tenantId: true,
-        role: true,
-        name: true,
-        active: true,
-        tenant: { select: { active: true } },
-      },
+      select: SELECT_SESION,
     })
     if (!user?.active || !user.tenant.active || user.tenantId !== payload.tenantId) {
       return res.status(401).json({ error: 'La sesion expiro. Vuelve a entrar.' })
     }
-    req.auth = {
-      userId: user.id,
-      tenantId: user.tenantId,
-      role: user.role,
-      name: user.name,
-    }
+    req.auth = authDe(user)
     next()
   } catch (error) {
     next(error)

@@ -5,26 +5,25 @@ import { useAuth } from '../context/AuthContext'
 import SimuladorImpresora from './SimuladorImpresora'
 import SyncBadge from './SyncBadge'
 import { useCobranza } from '../hooks/useCobranza'
+import { puede } from '../lib/permisos'
 
 // Items sin `to`: todavia no tienen pantalla propia (ver CLAUDE.md / lo
 // acordado con Alejo nov-2026). Quedan visibles pero deshabilitados en vez de
 // desaparecer, para que se sepa que van a existir y no haya que reconstruir
 // el menu cuando se agreguen.
 const nav = [
-  { to: '/venta', label: 'POS y pedidos', icon: Icon.cart, roles: ['ADMIN', 'CAJERO', 'MESERO'] },
-  { to: '/caja', label: 'Caja', icon: Icon.cash, roles: ['ADMIN', 'CAJERO'] },
-  { to: '/distribucion', label: 'Distribución', icon: Icon.tables, roles: ['ADMIN'], permiso: 'cajeroGestionaDistribucion' },
+  { to: '/venta', label: 'POS y pedidos', icon: Icon.cart },
+  { to: '/caja', label: 'Caja', icon: Icon.cash, permiso: 'manejaCaja' },
+  { to: '/distribucion', label: 'Distribución', icon: Icon.tables, permiso: 'gestionaDistribucion' },
 
   {
     section: 'Gestión comercial',
-    roles: ['ADMIN'],
-    permisoAny: ['cajeroEditaCatalogo', 'cajeroGestionaInventario'],
+    permisoAny: ['editaCatalogo', 'gestionaInventario'],
   },
   {
     label: 'Catálogo',
     icon: Icon.box,
-    roles: ['ADMIN'],
-    permiso: 'cajeroEditaCatalogo',
+    permiso: 'editaCatalogo',
     children: [
       { to: '/productos', label: 'Productos' },
       { label: 'Categorías' },
@@ -34,8 +33,7 @@ const nav = [
   {
     label: 'Inventario',
     icon: Icon.truck,
-    roles: ['ADMIN'],
-    permiso: 'cajeroGestionaInventario',
+    permiso: 'gestionaInventario',
     children: [
       { to: '/insumos', label: 'Insumos' },
       { to: '/productos/inventario', label: 'Ver inventario' },
@@ -45,30 +43,26 @@ const nav = [
       { label: 'Movimientos' },
     ],
   },
-  { to: '/clientes', label: 'Clientes', icon: Icon.users, roles: ['ADMIN', 'CAJERO'], badge: 'clientesEnMora' },
+  { to: '/clientes', label: 'Clientes', icon: Icon.users, permiso: 'gestionaClientes', badge: 'clientesEnMora' },
 
-  { to: '/reportes', label: 'Reportes', icon: Icon.chart, roles: ['ADMIN'] },
-  { to: '/usuarios', label: 'Usuarios', icon: Icon.crown, roles: ['ADMIN'], permiso: 'cajeroGestionaUsuarios' },
-  { to: '/cajas-bancos', label: 'Cajas y bancos', icon: Icon.bank, roles: ['ADMIN'], modulo: 'moduloCajasBancos' },
-  { to: '/configuracion', label: 'Configuración', icon: Icon.gear, roles: ['ADMIN'] },
+  { to: '/reportes', label: 'Reportes', icon: Icon.chart, permiso: 'veReportes' },
+  { to: '/usuarios', label: 'Usuarios', icon: Icon.crown, permiso: 'gestionaUsuarios' },
+  { to: '/cajas-bancos', label: 'Cajas y bancos', icon: Icon.bank, permiso: 'gestionaCajasBancos', modulo: 'moduloCajasBancos' },
+  { to: '/configuracion', label: 'Configuración', icon: Icon.gear, soloAdmin: true },
 ]
 
-// Admin siempre ve el item. Cajero lo ve si el dueno le delego ese permiso
-// puntual desde /configuracion/permisos (ver tambien App.jsx: el flag es el
-// mismo que protege la ruta, asi que nunca aparece un item que de clic no
-// lleve a nada). `permisoAny` es para un separador de seccion: se ve si
-// cualquiera de los permisos de lo que agrupa esta delegado, no hace falta
-// los dos. `modulo` es distinto de `permiso`: si el modulo esta apagado,
-// NINGUN rol lo ve, ni siquiera ADMIN -- no es un permiso delegable, es una
-// funcionalidad que el tenant puede no tener contratada (solo plataforma la
-// prende, ver Tenant.moduloCajasBancos).
-function visible(item, role, tenant) {
-  if (item.modulo && !tenant?.[item.modulo]) return false
-  if (item.roles.includes(role)) return true
-  if (role !== 'CAJERO') return false
-  if (item.permiso) return Boolean(tenant?.[item.permiso])
-  if (item.permisoAny) return item.permisoAny.some((p) => Boolean(tenant?.[p]))
-  return false
+// `permiso` es el mismo que protege la ruta en App.jsx, asi que nunca aparece un
+// item que al tocarlo no lleve a nada. `permisoAny` es para un separador de
+// seccion: se ve si se tiene cualquiera de los permisos de lo que agrupa.
+// `modulo` es distinto: si esta apagado NADIE lo ve, ni siquiera ADMIN -- es
+// una funcionalidad que el tenant puede no tener contratada (solo plataforma
+// la prende, ver Tenant.moduloCajasBancos).
+function visible(item, session) {
+  if (item.modulo && !session?.tenant?.[item.modulo]) return false
+  if (item.soloAdmin) return session?.user.role === 'ADMIN'
+  if (item.permiso) return puede(session, item.permiso)
+  if (item.permisoAny) return item.permisoAny.some((p) => puede(session, p))
+  return true
 }
 
 const CLAVE_COLAPSADO = 'licorplus:sidebarColapsado'
@@ -81,7 +75,7 @@ export default function Shell({ children }) {
 
   // Numerito rojo sobre "Clientes": cuantos tienen fiado con mas de 15 dias
   // de mora. Solo para quien puede entrar a /clientes.
-  const { cobranza } = useCobranza(role === 'ADMIN' || role === 'CAJERO')
+  const { cobranza } = useCobranza(puede(session, 'gestionaClientes'))
   const badges = { clientesEnMora: cobranza?.enMora.length || 0 }
 
   // Encima de 900px el usuario puede retraer el menu manualmente (ver boton
@@ -168,8 +162,7 @@ export default function Shell({ children }) {
         </div>
 
         <NavListMovil
-          role={role}
-          tenant={session?.tenant}
+          session={session}
           location={location}
           badges={badges}
           onNavigate={() => setMenuMovil(false)}
@@ -256,7 +249,7 @@ export default function Shell({ children }) {
             cortaban a la altura de la ventana, dejando una linea suelta. */}
         <nav className="px-3 flex-1 min-h-0 overflow-y-auto overflow-x-hidden space-y-1 scroll-sidebar">
           {nav
-            .filter((item) => visible(item, role, session?.tenant))
+            .filter((item) => visible(item, session))
             .map((item) =>
               item.section ? (
                 <div key={`section:${item.section}`} className="pt-4 pb-1">
@@ -473,11 +466,11 @@ function IconoConBadge({ item, badges }) {
   )
 }
 
-function NavListMovil({ role, tenant, location, badges, onNavigate }) {
+function NavListMovil({ session, location, badges, onNavigate }) {
   return (
     <nav className="px-3 py-3 flex-1 min-h-0 space-y-1 overflow-y-auto scroll-sidebar">
       {nav
-        .filter((item) => visible(item, role, tenant))
+        .filter((item) => visible(item, session))
         .map((item) =>
           item.section ? (
             <p
@@ -491,7 +484,7 @@ function NavListMovil({ role, tenant, location, badges, onNavigate }) {
               key={item.label}
               item={item}
               active={item.children.some((c) => location.pathname === c.to)}
-              tenant={tenant}
+              tenant={session?.tenant}
               onNavigate={onNavigate}
             />
           ) : (

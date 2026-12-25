@@ -4,15 +4,25 @@ import { prisma } from '../lib/prisma.js'
 import { signToken, requireAuth } from '../middleware/auth.js'
 import { loginLimiter, pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin, verificarPinPropio } from '../lib/pin.js'
+import { permisosEfectivos } from '../lib/permisos.js'
 
 export const authRoutes = Router()
 
-// Los flags de permiso van en la sesion de cualquier rol (no solo admin): el
-// frontend los necesita para saber si a ESTE cajero le delegaron catalogo,
-// inventario, distribucion o usuarios. No es informacion sensible, son
-// booleanos sobre su propio alcance. Los datos de factura (direccion, NIT,
-// pie de pagina) tambien van aqui, no solo en GET /tenant (que es solo-admin):
-// mesera y cajero imprimen tirillas y las necesitan igual que el admin.
+// Los permisos ya resueltos van en la sesion: el frontend los usa para decidir
+// que mostrar. Son booleanos sobre el propio alcance de quien entra.
+function userPublic(user) {
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role,
+    permisos: permisosEfectivos(user, user.tenant),
+  }
+}
+
+// Los datos de factura (direccion, NIT, pie de pagina) van aqui, no solo en
+// GET /tenant (que es solo-admin): mesera y cajero imprimen tirillas y las
+// necesitan igual que el admin.
 function tenantPublic(tenant) {
   return {
     id: tenant.id,
@@ -27,13 +37,6 @@ function tenantPublic(tenant) {
     propinaPorcentaje: tenant.propinaPorcentaje,
     propinaPorDefecto: tenant.propinaPorDefecto,
     theme: tenant.theme,
-    cajeroEditaCatalogo: tenant.cajeroEditaCatalogo,
-    cajeroGestionaInventario: tenant.cajeroGestionaInventario,
-    cajeroPagaCompras: tenant.cajeroPagaCompras,
-    cajeroAjustaStock: tenant.cajeroAjustaStock,
-    cajeroGestionaDistribucion: tenant.cajeroGestionaDistribucion,
-    cajeroGestionaUsuarios: tenant.cajeroGestionaUsuarios,
-    cajeroAplicaDescuentos: tenant.cajeroAplicaDescuentos,
     moduloCajasBancos: tenant.moduloCajasBancos,
     moduloCompras: tenant.moduloCompras,
     moduloDivisionCuenta: tenant.moduloDivisionCuenta,
@@ -61,7 +64,7 @@ authRoutes.post('/login', loginLimiter, async (req, res) => {
 
   res.json({
     token: signToken(user),
-    user: { id: user.id, name: user.name, email: user.email, role: user.role },
+    user: userPublic(user),
     tenant: tenantPublic(user.tenant),
   })
 })
@@ -93,7 +96,7 @@ authRoutes.get('/me', requireAuth, async (req, res) => {
   })
   if (!user) return res.status(401).json({ error: 'Sesion invalida' })
   res.json({
-    user: { id: user.id, name: user.name, email: user.email, role: user.role },
+    user: userPublic(user),
     tenant: tenantPublic(user.tenant),
   })
 })

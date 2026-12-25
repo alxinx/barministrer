@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requireRole } from '../middleware/auth.js'
+import { requirePermission } from '../middleware/permissions.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
 import { diaLocal, rangoValido, sumarDias, rangoEntreFechas } from '../lib/fechas.js'
@@ -11,7 +11,7 @@ import { revocarQr } from '../lib/cuentas.js'
 import { restantePorCargo } from '../lib/cartera.js'
 
 export const shiftRoutes = Router()
-const cajero = requireRole('ADMIN', 'CAJERO')
+const cajero = requirePermission('manejaCaja')
 
 // Medios que se cuentan a ciegas al cerrar caja. Credito no entra: el fiado
 // es una cuenta por cobrar, nunca efectivo ni plastico en el cajon.

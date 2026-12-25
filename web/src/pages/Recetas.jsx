@@ -769,7 +769,7 @@ function RecetaEditor({
           ...ingredientesMl.map((i) => ({ sourceProductId: i.sourceProductId, ml: i.ml })),
         ],
         // Solo el ADMIN real manda este campo (ver backend): un cajero con
-        // cajeroEditaCatalogo delegado puede crear/editar la receta igual,
+        // editaCatalogo delegado puede crear/editar la receta igual,
         // pero nunca decide si sus ingredientes se recuperan al anular.
         ...(esAdminReal && { ingredientesRecuperables }),
         permiteVentaSinStock,

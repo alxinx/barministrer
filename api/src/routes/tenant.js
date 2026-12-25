@@ -5,25 +5,15 @@ import { subirLogo } from '../lib/r2.js'
 
 export const tenantRoutes = Router()
 
-// Ver y editar los datos del bar y los permisos especiales es configuracion
-// pura: siempre ADMIN real, nunca delegable. Delegar esto permitiria que un
-// cajero con un permiso puntual se otorgara mas permisos a si mismo.
+// Ver y editar los datos del bar es configuracion pura: siempre ADMIN real,
+// nunca delegable. Los permisos van aparte, en routes/permisos.js.
 const soloAdmin = requireRole('ADMIN')
 
 // logoUrl no va aqui: solo se asigna desde POST /tenant/logo, que lo sube a
 // R2 primero. Aceptarlo aqui como texto suelto dejaria guardar cualquier URL
 // externa sin pasar por esa subida.
 const CAMPOS_DATOS = ['name', 'address', 'legalName', 'taxId', 'taxRegime', 'receiptFooter']
-const CAMPOS_PERMISOS = [
-  'cajeroEditaCatalogo',
-  'cajeroGestionaInventario',
-  'cajeroPagaCompras',
-  'cajeroAjustaStock',
-  'cajeroGestionaDistribucion',
-  'cajeroGestionaUsuarios',
-  'cajeroAplicaDescuentos',
-]
-const CAMPOS_BOOLEANOS = [...CAMPOS_PERMISOS, 'propinaPorDefecto']
+const CAMPOS_BOOLEANOS = ['propinaPorDefecto']
 
 tenantRoutes.get('/tenant', soloAdmin, async (req, res) => {
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth.tenantId } })

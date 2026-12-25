@@ -13,7 +13,7 @@ import { sumarDias } from '../lib/fechas.js'
 import { avisarTenant } from '../lib/realtime.js'
 
 export const catalogRoutes = Router()
-const adminOnly = requirePermission('cajeroEditaCatalogo')
+const adminOnly = requirePermission('editaCatalogo')
 const soloAdminReal = requireRole('ADMIN')
 
 // --- Categorias ------------------------------------------------------------
@@ -361,7 +361,7 @@ catalogRoutes.post('/products', adminOnly, async (req, res) => {
     // Si los ingredientes de esta receta se pueden recuperar al anular (ver
     // POST /orders/:id/items/:itemId/void) es una decision de inventario mas
     // sensible que el resto de la receta -- solo el ADMIN real la toca, ni
-    // siquiera un cajero con cajeroEditaCatalogo delegado (a diferencia del
+    // siquiera un cajero con editaCatalogo delegado (a diferencia del
     // resto de este formulario, que si es delegable).
     if (recipe.ingredientesRecuperables !== undefined && req.auth.role !== 'ADMIN') {
       return res
@@ -419,7 +419,7 @@ catalogRoutes.post('/products', adminOnly, async (req, res) => {
   }
 
   // Crear cualquier producto pide confirmar con el PIN de un encargado
-  // (decision de Alejo) -- la ruta ya exige cajeroEditaCatalogo, esto solo
+  // (decision de Alejo) -- la ruta ya exige editaCatalogo, esto solo
   // identifica quien lo autorizo, igual que ya pasa al crear una receta.
   if (!pin?.toString().trim()) return res.status(400).json({ error: 'Escribe el PIN del encargado para crear el producto' })
   if (await pinLimitExcedido(req, res)) return
@@ -512,7 +512,7 @@ catalogRoutes.patch('/products/:id', adminOnly, async (req, res) => {
     }
     // Igual que al crearla (ver POST /products): cambiar si los ingredientes
     // se pueden recuperar al anular es solo del ADMIN real, ni siquiera con
-    // cajeroEditaCatalogo delegado.
+    // editaCatalogo delegado.
     if (recipe.ingredientesRecuperables !== undefined && req.auth.role !== 'ADMIN') {
       return res
         .status(403)
@@ -582,7 +582,7 @@ catalogRoutes.patch('/products/:id', adminOnly, async (req, res) => {
 
 // Suspender/reactivar es mas sensible que editar nombre o precio: saca el
 // producto de todos los pedidos de inmediato. Por eso no entra por el
-// adminOnly delegable (cajeroEditaCatalogo) sino que exige el rol ADMIN real
+// adminOnly delegable (editaCatalogo) sino que exige el rol ADMIN real
 // del token, mas el PIN de un encargado, igual que anular un item o un
 // descuento al cerrar.
 catalogRoutes.patch('/products/:id/suspend', soloAdminReal, async (req, res) => {

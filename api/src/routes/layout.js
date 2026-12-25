@@ -4,7 +4,7 @@ import { requirePermission, tienePermiso } from '../middleware/permissions.js'
 import { avisarTenant } from '../lib/realtime.js'
 
 export const layoutRoutes = Router()
-const adminOnly = requirePermission('cajeroGestionaDistribucion')
+const adminOnly = requirePermission('gestionaDistribucion')
 
 // Revisa si una mesa tiene una cuenta abierta con contenido real (cliente o
 // items activos), antes de marcarla disponible, fusionarla, separarla de una
@@ -197,7 +197,7 @@ layoutRoutes.patch('/tables/:id', async (req, res) => {
   // (libre/ocupada) es operacion: cualquier rol.
   const isConfigChange = [number, seats, shape, gridX, gridY, width, height, zoneId, active]
     .some((v) => v !== undefined)
-  if (isConfigChange && !(await tienePermiso(req.auth, 'cajeroGestionaDistribucion'))) {
+  if (isConfigChange && !tienePermiso(req.auth, 'gestionaDistribucion')) {
     return res.status(403).json({ error: 'Solo el administrador puede mover o editar mesas' })
   }
 

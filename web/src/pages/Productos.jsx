@@ -3,6 +3,7 @@ import { api, money } from '../lib/api'
 import { categoryTree } from '../lib/categories'
 import { getCategories, invalidateCategories } from '../lib/categoriesStore'
 import { useAuth } from '../context/AuthContext'
+import { puede } from '../lib/permisos'
 import { Icon } from '../components/Icons'
 import ProductoForm from '../components/ProductoForm'
 import CategoriaForm from '../components/CategoriaForm'
@@ -13,9 +14,7 @@ const CLAVE_VISTA = 'licorplus:productosVista'
 
 export default function Productos() {
   const { session } = useAuth()
-  const isAdmin =
-    session?.user.role === 'ADMIN' ||
-    (session?.user.role === 'CAJERO' && session?.tenant.cajeroEditaCatalogo)
+  const puedeEditar = puede(session, 'editaCatalogo')
   const [products, setProducts] = useState([])
   const [categories, setCategories] = useState([])
   const [filter, setFilter] = useState('')
@@ -193,7 +192,7 @@ export default function Productos() {
             <span className="w-2 h-2 rounded-full" style={{ background: c.color }} />
             {c.name}
             {c.allowsPour && <span className="text-[10px] font-bold opacity-70">ml</span>}
-            {isAdmin && (
+            {puedeEditar && (
               <span
                 role="button"
                 aria-label={`Editar categoría ${c.name}`}
@@ -208,7 +207,7 @@ export default function Productos() {
             )}
           </button>
         ))}
-        {isAdmin && (
+        {puedeEditar && (
           <button
             onClick={() => setCategoryTarget(null)}
             aria-label="Nueva categoría"

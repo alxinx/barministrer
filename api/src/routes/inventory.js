@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
 import { requireRole } from '../middleware/auth.js'
-import { requirePermission, requireSubpermiso } from '../middleware/permissions.js'
+import { requirePermission } from '../middleware/permissions.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin, verificarPinPropio } from '../lib/pin.js'
 import { recalcularCostoPonderadoInsumo } from '../lib/costeo.js'
@@ -10,14 +10,12 @@ import { avisarTenant } from '../lib/realtime.js'
 import { calcularRotacionSemanal, rangoSemanasCompletas } from '../lib/rotacion.js'
 
 export const inventoryRoutes = Router()
-const adminOnly = requirePermission('cajeroGestionaInventario')
+const adminOnly = requirePermission('gestionaInventario')
 const soloAdminReal = requireRole('ADMIN')
-// Ajustar el conteo fisico: ADMIN siempre; CAJERO solo con el subpermiso
-// cajeroAjustaStock (y su padre cajeroGestionaInventario), apagado por
+// Ajustar el conteo fisico es un subpermiso (ajustaStock), apagado por
 // defecto. La merma sigue siendo solo del ADMIN real (genera un gasto).
-const puedeAjustarStock = requireSubpermiso(
-  'cajeroGestionaInventario',
-  'cajeroAjustaStock',
+const puedeAjustarStock = requirePermission(
+  'ajustaStock',
   'Ajustar el stock requiere que el administrador te dé ese permiso'
 )
 const KARDEX_PAGE_SIZE = 12
@@ -488,7 +486,7 @@ inventoryRoutes.post('/inventory/adjustments/insumo/:id', puedeAjustarStock, asy
 })
 
 // Merma/perdida manual: solo el admin real (no delegable, ni con
-// cajeroGestionaInventario) y con PIN, porque a diferencia de vender en
+// gestionaInventario) y con PIN, porque a diferencia de vender en
 // negativo (que nunca se bloquea) esto SI tiene techo: nunca se puede
 // mermar mas de lo que hay. Genera su propio movimiento de stock (WASTE,
 // para no perder el rastro) y un egreso de caja menor por el costo de lo

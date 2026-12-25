@@ -1,12 +1,12 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requireRole } from '../middleware/auth.js'
+import { requirePermission } from '../middleware/permissions.js'
 import { calcularCostos, costoDeReceta } from '../lib/costos.js'
 import { diaLocal, rangoUltimosDias, rangoEntreFechas, rangoValido, sumarDias } from '../lib/fechas.js'
 import { buscarTurnosDelRango } from '../lib/turnosRango.js'
 
 export const reportRoutes = Router()
-const soloAdmin = requireRole('ADMIN')
+const puedeVer = requirePermission('veReportes')
 
 function clampDias(value) {
   return Math.min(365, Math.max(1, Number(value) || 30))
@@ -26,7 +26,7 @@ function resolverRango(req, timezone) {
 // Reporte de ventas: recaudado (plata que de verdad entro) contra utilidad
 // (precio - costo - descuento de lo vendido, se haya cobrado ya o no) por
 // dia, mas totales del periodo y que productos se mueven y cuales no.
-reportRoutes.get('/reports/ventas', soloAdmin, async (req, res) => {
+reportRoutes.get('/reports/ventas', puedeVer, async (req, res) => {
   const tenant = await prisma.tenant.findUnique({ where: { id: req.auth.tenantId }, select: { timezone: true } })
   const { etiquetas, desde, hasta } = resolverRango(req, tenant.timezone)
   const turnos = await buscarTurnosDelRango(
@@ -185,7 +185,7 @@ reportRoutes.get('/reports/ventas', soloAdmin, async (req, res) => {
 // precio/costo); un shot/coctel es una fila por producto, porque su receta
 // tiene un solo precio. Solo catalogo activo: un producto desactivado no
 // aporta nada a una decision de precios hacia adelante.
-reportRoutes.get('/reports/utilidad-producto', soloAdmin, async (req, res) => {
+reportRoutes.get('/reports/utilidad-producto', puedeVer, async (req, res) => {
   const tenantId = req.auth.tenantId
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { timezone: true } })
   const { etiquetas, desde, hasta } = resolverRango(req, tenant.timezone)

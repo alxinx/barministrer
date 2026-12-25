@@ -1,12 +1,14 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import { prisma } from '../lib/prisma.js'
+import { Prisma } from '@prisma/client'
 import { requirePermission } from '../middleware/permissions.js'
+import { SELECT_PERMISOS_TENANT, cubre, permisosEfectivos } from '../lib/permisos.js'
 import { desconectarUsuario } from '../lib/realtime.js'
 
 export const userRoutes = Router()
 
-const adminOnly = requirePermission('cajeroGestionaUsuarios')
+const adminOnly = requirePermission('gestionaUsuarios')
 const ROLES = ['ADMIN', 'CAJERO', 'MESERO']
 
 // Nunca se devuelve passwordHash/pinHash: son hashes, pero no hay razon para
@@ -27,6 +29,16 @@ function toPublic(u) {
 function pinInvalido(pin) {
   return pin !== undefined && pin !== null && pin !== '' && !/^\d{5}$/.test(String(pin))
 }
+
+// Quien gestiona usuarios por delegacion no puede tocar ni crear una cuenta con
+// permisos que el mismo no tiene: le bastaria ponerle una clave nueva y entrar
+// con ella para saltarse lo que el dueno no le dio.
+async function excedeSuAlcance(auth, cuenta) {
+  if (auth.role === 'ADMIN') return false
+  const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId }, select: SELECT_PERMISOS_TENANT })
+  return !cubre(auth.permisos, permisosEfectivos(cuenta, tenant))
+}
+const FUERA_DE_ALCANCE = 'Esa cuenta tiene permisos que tú no tienes: solo el administrador la puede gestionar'
 
 // Gestionar usuarios es configuracion: solo ADMIN, igual que catalogo,
 // inventario y distribucion.
@@ -52,6 +64,7 @@ userRoutes.post('/users', adminOnly, async (req, res) => {
   if (role === 'ADMIN' && req.auth.role !== 'ADMIN') {
     return res.status(403).json({ error: 'Solo un administrador puede crear otro administrador' })
   }
+  if (await excedeSuAlcance(req.auth, { role })) return res.status(403).json({ error: FUERA_DE_ALCANCE })
 
   try {
     const user = await prisma.user.create({
@@ -88,6 +101,10 @@ userRoutes.patch('/users/:id', adminOnly, async (req, res) => {
   if (req.auth.role !== 'ADMIN' && (user.role === 'ADMIN' || role === 'ADMIN')) {
     return res.status(403).json({ error: 'Solo un administrador puede gestionar cuentas de administrador' })
   }
+  const cambiaRol = role !== undefined && role !== user.role
+  if ((await excedeSuAlcance(req.auth, user)) || (cambiaRol && (await excedeSuAlcance(req.auth, { role })))) {
+    return res.status(403).json({ error: FUERA_DE_ALCANCE })
+  }
 
   // No dejar el bar sin ningun admin activo: seria un candado que nadie puede
   // abrir, ni siquiera para revertir el propio cambio.
@@ -105,13 +122,16 @@ userRoutes.patch('/users/:id', adminOnly, async (req, res) => {
   if (name !== undefined) data.name = name.trim()
   if (email !== undefined) data.email = email.toLowerCase().trim()
   if (role !== undefined) data.role = role
+  // Los ajustes personales se pensaron para el rol anterior: en el nuevo
+  // arranca con los permisos de ese rol.
+  if (cambiaRol) data.permisos = Prisma.DbNull
   if (active !== undefined) data.active = Boolean(active)
   if (password) data.passwordHash = await bcrypt.hash(password, 10)
   if (pin !== undefined) data.pinHash = pin ? await bcrypt.hash(String(pin), 10) : null
 
   try {
     const updated = await prisma.user.update({ where: { id: user.id }, data })
-    if ((active !== undefined && active !== user.active) || (role !== undefined && role !== user.role)) {
+    if ((active !== undefined && active !== user.active) || cambiaRol) {
       await desconectarUsuario(user.tenantId, user.id)
     }
     res.json(toPublic(updated))

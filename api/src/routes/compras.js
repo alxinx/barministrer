@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requirePermission, tieneSubpermiso } from '../middleware/permissions.js'
+import { requirePermission, tienePermiso } from '../middleware/permissions.js'
 import { requireModule } from '../middleware/modules.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
@@ -17,21 +17,21 @@ export const comprasRoutes = Router()
 // para CUALQUIER pedido que llegue a este router, incluidos los que caerian
 // en otro router montado despues en server.js -- mismo problema ya resuelto
 // en cajasBancos.js.
-const gate = [requireModule('moduloCompras'), requirePermission('cajeroGestionaInventario')]
+const gate = [requireModule('moduloCompras'), requirePermission('gestionaInventario')]
 
 // Pagar una compra (efectivo del turno, desde una cuenta u otro) o anular
 // una ya recibida mueve plata o devuelve stock: para el cajero es un
-// subpermiso aparte (cajeroPagaCompras), apagado por defecto. Cargar y
+// subpermiso aparte (pagaCompras), apagado por defecto. Cargar y
 // recibir a credito (sin pagos) sigue cubierto por el permiso de inventario.
 const SIN_PERMISO_PAGO = 'Pagar o anular compras requiere el permiso del administrador. Recíbela a crédito y que él registre el pago.'
 function puedePagarCompras(auth) {
-  return tieneSubpermiso(auth, 'cajeroGestionaInventario', 'cajeroPagaCompras')
+  return tienePermiso(auth, 'pagaCompras')
 }
 // Cargar o recibir CON pagos: true (y ya respondio 403) si el cajero no
 // tiene el subpermiso. Sin pagos (a credito) siempre pasa.
 async function pagosSinPermiso(req, res, pagos) {
   if (!Array.isArray(pagos) || pagos.length === 0) return false
-  if (await puedePagarCompras(req.auth)) return false
+  if (puedePagarCompras(req.auth)) return false
   res.status(403).json({ error: SIN_PERMISO_PAGO })
   return true
 }

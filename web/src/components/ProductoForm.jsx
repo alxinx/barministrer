@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, money } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
+import { puede } from '../lib/permisos'
 import { categoryTree, flattenCategories } from '../lib/categories'
 import { resizeProductImage } from '../lib/image'
 import AvisoFacturasVinculadas from './AvisoFacturasVinculadas'
@@ -47,7 +48,7 @@ function nombreRepetido(products, name, excludeId) {
  * imagen) precargado -- ahi vive de verdad la composicion de ingredientes.
  * Crearlo pide confirmar con el PIN de un encargado justo antes de guardar,
  * igual que ya pide una receta o una merma: la ruta ya exige
- * cajeroEditaCatalogo (ver /productos en App.jsx y adminOnly en
+ * editaCatalogo (ver /productos en App.jsx y adminOnly en
  * api/src/routes/catalog.js), el PIN aqui solo identifica a quien lo autorizo.
  */
 export default function ProductoForm({
@@ -61,13 +62,12 @@ export default function ProductoForm({
 }) {
   const { session } = useAuth()
   const navigate = useNavigate()
-  const esAdminReal = session?.user.role === 'ADMIN' // nunca delegable: ni cajeroEditaCatalogo lo habilita
-  // /recetas pide su propio permiso (cajeroGestionaInventario, distinto de
-  // cajeroEditaCatalogo que ya exige /productos): sin esto, un cajero que
+  const esAdminReal = session?.user.role === 'ADMIN' // nunca delegable: ni editaCatalogo lo habilita
+  // /recetas pide su propio permiso (gestionaInventario, distinto de
+  // editaCatalogo que ya exige /productos): sin esto, un cajero que
   // apenas puede entrar aqui se estrellaria con un redirect silencioso a
   // /venta al intentar "continuar a Recetas" y perderia lo que escribio.
-  const puedeCrearRecetas =
-    session?.user.role === 'ADMIN' || (session?.user.role === 'CAJERO' && session?.tenant.cajeroGestionaInventario)
+  const puedeCrearRecetas = puede(session, 'gestionaInventario')
   const isEdit = Boolean(product)
   const esPrepared = product?.kind === 'PREPARED'
   const [categoryId, setCategoryId] = useState(product?.categoryId || '')

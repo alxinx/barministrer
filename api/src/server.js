@@ -12,6 +12,7 @@ import { customerRoutes } from './routes/customers.js'
 import { orderRoutes } from './routes/orders.js'
 import { inventoryRoutes } from './routes/inventory.js'
 import { userRoutes } from './routes/users.js'
+import { permisosRoutes } from './routes/permisos.js'
 import { tenantRoutes } from './routes/tenant.js'
 import { reportRoutes } from './routes/reports.js'
 import { cajasBancosRoutes } from './routes/cajasBancos.js'
@@ -95,6 +96,7 @@ app.use('/api', requireAuth, orderRoutes)
 app.use('/api', requireAuth, inventoryRoutes)
 app.use('/api', requireAuth, userRoutes)
 app.use('/api', requireAuth, tenantRoutes)
+app.use('/api', requireAuth, permisosRoutes)
 app.use('/api', requireAuth, reportRoutes)
 app.use('/api', requireAuth, cajasBancosRoutes)
 app.use('/api', requireAuth, insumoRoutes)

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, money } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { useShift } from '../context/ShiftContext'
+import { puede } from '../lib/permisos'
 import { Icon } from '../components/Icons'
 import MoneyInput from '../components/MoneyInput'
 import BigMoneyInput from '../components/BigMoneyInput'
@@ -46,7 +47,7 @@ const ETIQUETA_VARIACION = {
 }
 
 export default function Caja() {
-  const { session, isAdmin } = useAuth()
+  const { session } = useAuth()
   const navigate = useNavigate()
   const { shift, setShift, reload } = useShift() // compartido con Nueva venta: un solo fetch por sesion
   const [history, setHistory] = useState([])
@@ -733,7 +734,7 @@ export default function Caja() {
             total={colaCuentas[0].total}
             customer={colaCuentas[0].customer}
             saldoCliente={0}
-            puedeDescuento={isAdmin || (session?.user.role === 'CAJERO' && session?.tenant.cajeroAplicaDescuentos)}
+            puedeDescuento={puede(session, 'aplicaDescuentos')}
             tableLabel={etiquetaCuenta(colaCuentas[0])}
             items={colaCuentas[0].items}
             tenant={session?.tenant}

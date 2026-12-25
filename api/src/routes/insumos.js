@@ -14,10 +14,10 @@ import { tituloInteligente } from '../lib/texto.js'
 
 export const insumoRoutes = Router()
 // Mismo permiso que ya protege /productos/inventario: un insumo es materia
-// prima de bodega, no catalogo de venta (eso es cajeroEditaCatalogo).
-const adminOnly = requirePermission('cajeroGestionaInventario')
+// prima de bodega, no catalogo de venta (eso es editaCatalogo).
+const adminOnly = requirePermission('gestionaInventario')
 // Suspender/eliminar un insumo: ADMIN real + PIN, nunca delegable al cajero
-// aunque tenga cajeroGestionaInventario (decision de Alejo, nov-2026) --
+// aunque tenga gestionaInventario (decision de Alejo, nov-2026) --
 // mismo criterio que suspender/eliminar un producto en catalog.js.
 const soloAdminReal = requireRole('ADMIN')
 

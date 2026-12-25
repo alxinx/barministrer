@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { PlatformAuthProvider, usePlatformAuth } from './context/PlatformAuthContext'
 import { ShiftProvider } from './context/ShiftContext'
+import { puede } from './lib/permisos'
 import Shell from './components/Shell'
 import ModuloNoDisponible from './components/ModuloNoDisponible'
 import ActualizacionApp from './components/ActualizacionApp'
@@ -67,9 +68,8 @@ function AppLayout() {
   )
 }
 
-// `permiso` es el flag de Tenant que el dueno puede prender para delegarle
-// esto a CAJERO (ver /configuracion/permisos). ADMIN siempre entra; cualquier
-// otro rol necesita que ese flag especifico este en true para este tenant.
+// `permiso` es una clave de lib/permisos.js: la decide el rol o lo que el dueno
+// le ajusto a esa persona en /configuracion/permisos. ADMIN los tiene todos.
 // `modulo` es distinto: si el tenant no lo tiene contratado, NADIE entra, ni
 // siquiera ADMIN -- solo plataforma lo activa (ver Tenant.moduloCajasBancos).
 // A diferencia de los demas casos, no redirige: se queda en la misma ruta con
@@ -78,18 +78,15 @@ function AppLayout() {
 // mientras la persona esta parada ahi (ver el socket 'tenant:actualizado' en
 // AuthContext, que refresca session.tenant). La sesion/loading ya se
 // resolvieron en AppLayout, asi que aqui solo quedan los chequeos por ruta.
-function Protegida({ children, soloAdmin = false, roles, permiso, modulo, moduloNombre }) {
+function Protegida({ children, soloAdmin = false, permiso, modulo, moduloNombre }) {
   const { session } = useAuth()
   if (modulo && !session.tenant?.[modulo]) {
     return <ModuloNoDisponible nombre={moduloNombre} />
   }
   if (permiso) {
-    const tienePermiso = session.user.role === 'ADMIN' || (session.user.role === 'CAJERO' && session.tenant[permiso])
-    if (!tienePermiso) return <Navigate to="/venta" replace />
-    return children
+    return puede(session, permiso) ? children : <Navigate to="/venta" replace />
   }
   if (soloAdmin && session.user.role !== 'ADMIN') return <Navigate to="/venta" replace />
-  if (roles && !roles.includes(session.user.role)) return <Navigate to="/venta" replace />
   return children
 }
 
@@ -128,52 +125,52 @@ export default function App() {
                 <Route path="/venta" element={<Protegida><NuevaVenta /></Protegida>} />
                 <Route
                   path="/caja"
-                  element={<Protegida roles={['ADMIN', 'CAJERO']}><Caja /></Protegida>}
+                  element={<Protegida permiso="manejaCaja"><Caja /></Protegida>}
                 />
                 <Route
                   path="/caja/turnos"
-                  element={<Protegida roles={['ADMIN', 'CAJERO']}><TurnosHistorial /></Protegida>}
+                  element={<Protegida permiso="manejaCaja"><TurnosHistorial /></Protegida>}
                 />
                 <Route
                   path="/caja/turnos/:id"
-                  element={<Protegida roles={['ADMIN', 'CAJERO']}><TurnoDetalle /></Protegida>}
+                  element={<Protegida permiso="manejaCaja"><TurnoDetalle /></Protegida>}
                 />
                 <Route
                   path="/clientes"
-                  element={<Protegida roles={['ADMIN', 'CAJERO']}><Clientes /></Protegida>}
+                  element={<Protegida permiso="gestionaClientes"><Clientes /></Protegida>}
                 />
                 <Route
                   path="/clientes/:id"
-                  element={<Protegida roles={['ADMIN', 'CAJERO']}><ClienteDetalle /></Protegida>}
+                  element={<Protegida permiso="gestionaClientes"><ClienteDetalle /></Protegida>}
                 />
                 <Route
                   path="/distribucion"
-                  element={<Protegida permiso="cajeroGestionaDistribucion"><Distribucion /></Protegida>}
+                  element={<Protegida permiso="gestionaDistribucion"><Distribucion /></Protegida>}
                 />
                 <Route
                   path="/usuarios"
-                  element={<Protegida permiso="cajeroGestionaUsuarios"><Usuarios /></Protegida>}
+                  element={<Protegida permiso="gestionaUsuarios"><Usuarios /></Protegida>}
                 />
                 <Route
                   path="/productos"
-                  element={<Protegida permiso="cajeroEditaCatalogo"><Productos /></Protegida>}
+                  element={<Protegida permiso="editaCatalogo"><Productos /></Protegida>}
                 />
                 <Route
                   path="/productos/inventario"
-                  element={<Protegida permiso="cajeroGestionaInventario"><AgregarInventario /></Protegida>}
+                  element={<Protegida permiso="gestionaInventario"><AgregarInventario /></Protegida>}
                 />
                 <Route
                   path="/insumos"
-                  element={<Protegida permiso="cajeroGestionaInventario"><Insumos /></Protegida>}
+                  element={<Protegida permiso="gestionaInventario"><Insumos /></Protegida>}
                 />
                 <Route
                   path="/recetas"
-                  element={<Protegida permiso="cajeroGestionaInventario"><Recetas /></Protegida>}
+                  element={<Protegida permiso="gestionaInventario"><Recetas /></Protegida>}
                 />
                 <Route
                   path="/compras"
                   element={
-                    <Protegida modulo="moduloCompras" moduloNombre="Compras y proveedores" permiso="cajeroGestionaInventario">
+                    <Protegida modulo="moduloCompras" moduloNombre="Compras y proveedores" permiso="gestionaInventario">
                       <Compras />
                     </Protegida>
                   }
@@ -181,7 +178,7 @@ export default function App() {
                 <Route
                   path="/proveedores"
                   element={
-                    <Protegida modulo="moduloCompras" moduloNombre="Compras y proveedores" permiso="cajeroGestionaInventario">
+                    <Protegida modulo="moduloCompras" moduloNombre="Compras y proveedores" permiso="gestionaInventario">
                       <Proveedores />
                     </Protegida>
                   }
@@ -189,25 +186,25 @@ export default function App() {
                 <Route
                   path="/proveedores/:id"
                   element={
-                    <Protegida modulo="moduloCompras" moduloNombre="Compras y proveedores" permiso="cajeroGestionaInventario">
+                    <Protegida modulo="moduloCompras" moduloNombre="Compras y proveedores" permiso="gestionaInventario">
                       <ProveedorDetalle />
                     </Protegida>
                   }
                 />
-                <Route path="/reportes" element={<Protegida soloAdmin><Reportes /></Protegida>} />
+                <Route path="/reportes" element={<Protegida permiso="veReportes"><Reportes /></Protegida>} />
                 <Route
                   path="/reportes/utilidad-producto"
-                  element={<Protegida soloAdmin><UtilidadProducto /></Protegida>}
+                  element={<Protegida permiso="veReportes"><UtilidadProducto /></Protegida>}
                 />
-                <Route path="/reportes/ventas" element={<Protegida soloAdmin><ReporteVentas /></Protegida>} />
+                <Route path="/reportes/ventas" element={<Protegida permiso="veReportes"><ReporteVentas /></Protegida>} />
                 <Route
                   path="/reportes/empleados"
-                  element={<Protegida soloAdmin><Pendiente titulo="Reporte de empleados" /></Protegida>}
+                  element={<Protegida permiso="veReportes"><Pendiente titulo="Reporte de empleados" /></Protegida>}
                 />
                 <Route
                   path="/cajas-bancos"
                   element={
-                    <Protegida modulo="moduloCajasBancos" moduloNombre="Cajas y bancos" soloAdmin>
+                    <Protegida modulo="moduloCajasBancos" moduloNombre="Cajas y bancos" permiso="gestionaCajasBancos">
                       <CajasBancos />
                     </Protegida>
                   }

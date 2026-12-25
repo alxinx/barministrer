@@ -24,6 +24,7 @@ import DivisionCuenta from '../components/DivisionCuenta'
 import QrDivisionModal from '../components/QrDivisionModal'
 import { QR_Y_FIAR_PAUSADOS } from '../lib/division'
 import { Icon, zoneIcon } from '../components/Icons'
+import { puede } from '../lib/permisos'
 import { recetaEnStockMinimo, unidadesDisponibles } from '../lib/recetas'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 
@@ -36,6 +37,11 @@ const estados = [
 
 export default function NuevaVenta() {
   const { session } = useAuth()
+  const puedeCobrar = puede(session, 'cobra')
+  const puedeDevolver = puede(session, 'devuelveProductos')
+  const puedeAprobar = puede(session, 'apruebaPrePedidos')
+  const puedeAbrirTurno = puede(session, 'manejaCaja')
+  const puedeDescuento = puede(session, 'aplicaDescuentos')
   const [zones, setZones] = useState([])
   const [activeZone, setActiveZone] = useState(null)
   const [table, setTable] = useState(null)
@@ -136,13 +142,13 @@ export default function NuevaVenta() {
   useRecargaEnVivo(() => api('/products').then(setProducts), { areas: AREAS_MERCANCIA })
 
   function cargarMostrador() {
-    if (!['ADMIN', 'CAJERO'].includes(session?.user.role)) return
+    if (!puedeCobrar) return
     api('/orders/open')
       .then((abiertas) => setMostradorAbiertas(abiertas.filter((o) => !o.tableId)))
       .catch(() => {})
   }
-  useEffect(cargarMostrador, [session?.user.role])
-  useRecargaEnVivo(cargarMostrador, { areas: ['orders', 'shifts'], activo: ['ADMIN', 'CAJERO'].includes(session?.user.role) })
+  useEffect(cargarMostrador, [puedeCobrar])
+  useRecargaEnVivo(cargarMostrador, { areas: ['orders', 'shifts'], activo: puedeCobrar })
 
   // El numerito de "ocupadas" sobre cada zona es de todo el equipo, no solo
   // de quien lo mira: si otra persona abre o cierra una mesa desde su propio
@@ -157,9 +163,6 @@ export default function NuevaVenta() {
     return () => socket.off('mesas:actualizadas', onMesasActualizadas)
   }, [])
 
-  const esAdmin = session?.user.role === 'ADMIN'
-  const esEncargado = esAdmin || session?.user.role === 'CAJERO'
-  const puedeDescuento = esAdmin || (session?.user.role === 'CAJERO' && session?.tenant.cajeroAplicaDescuentos)
   // Busca la zona de la mesa por su zoneId, no por la pestana activa: al
   // liquidar desde el menu contextual la mesa puede ser de otra zona distinta
   // a la que se esta viendo.
@@ -169,12 +172,14 @@ export default function NuevaVenta() {
     ? `Mesa ${table.number}${zones.find((z) => z.id === table.zoneId)?.name ? ` · ${zones.find((z) => z.id === table.zoneId).name}` : ''}`
     : ''
 
-  // Admin y cajero ven la cola de pre-pedidos (el cajero se entera pero no
-  // aprueba): trae lo que ya estaba esperando al entrar (el socket solo avisa
+  // Quien aprueba pre-pedidos ve la cola: trae lo que ya estaba esperando al entrar (el socket solo avisa
   // de lo que pasa despues de conectarse) y se suscribe a lo que llegue o se
   // resuelva en vivo.
   useEffect(() => {
-    if (!esEncargado) return
+    if (!puedeAprobar) {
+      setPrePedidos([]) // le quitaron el permiso con la pantalla abierta
+      return
+    }
     api('/orders/pending').then(setPrePedidos).catch(() => {})
 
     const socket = getSocket()
@@ -200,14 +205,14 @@ export default function NuevaVenta() {
       socket.off('pre-pedido:enviado', onEnviado)
       socket.off('pre-pedido:cancelado', onEnviado)
     }
-  }, [esEncargado])
+  }, [puedeAprobar])
 
   // Refresca el "hace Xm" de la cola sin depender de que llegue otro evento.
   useEffect(() => {
-    if (!esEncargado || prePedidos.length === 0) return
+    if (!puedeAprobar || prePedidos.length === 0) return
     const id = setInterval(() => setAhora(Date.now()), 30_000)
     return () => clearInterval(id)
-  }, [esEncargado, prePedidos.length])
+  }, [puedeAprobar, prePedidos.length])
 
   // El aviso de mostrador vencido necesita su propio reloj: no depende de
   // que haya pre-pedidos en cola.
@@ -245,8 +250,6 @@ export default function NuevaVenta() {
   // Toda venta va atada a un turno: sin uno abierto no hay donde registrarla,
   // asi que no se deja ni intentar el envio.
   const turnoAbierto = Boolean(shift)
-  const puedeAbrirTurno = ['ADMIN', 'CAJERO'].includes(session?.user.role)
-  const puedeCobrar = ['ADMIN', 'CAJERO'].includes(session?.user.role)
   // Una mesa cerrada no recibe pedidos: hay que abrirla primero.
   const mesaCerrada = table?.status === 'CLOSED'
 
@@ -279,6 +282,8 @@ export default function NuevaVenta() {
       .slice(0, 8)
   }, [products, search, popular])
 
+  // En mostrador vende quien cobra, aunque no tome pedidos de mesa.
+  const puedePedir = puede(session, 'tomaPedidos') || Boolean(table?.mostrador && puedeCobrar)
   const itemsActivos = order?.items?.filter((i) => i.status === 'ACTIVE') || []
   // Preparados de cocina ya aprobados que la cocina todavia no tiene en papel
   // (mismo filtro que POST /orders/:id/comanda).
@@ -954,10 +959,10 @@ export default function NuevaVenta() {
             // quien administra el salon, no para quien solo toma pedidos: la
             // mesera sigue abriendo mesas con clic normal, pero no le
             // aparece el menu de contexto ni la seleccion multiple.
-            onContextMenu={esEncargado ? (t, e) => setMenu({ table: t, x: e.clientX, y: e.clientY }) : undefined}
-            pendingIds={esEncargado ? pendingTableIds : undefined}
-            elapsedByTable={esEncargado ? elapsedByTable : undefined}
-            multiSelectable={esEncargado}
+            onContextMenu={puedeAprobar || puedeCobrar ? (t, e) => setMenu({ table: t, x: e.clientX, y: e.clientY }) : undefined}
+            pendingIds={puedeAprobar ? pendingTableIds : undefined}
+            elapsedByTable={puedeAprobar ? elapsedByTable : undefined}
+            multiSelectable={puedeAprobar || puedeCobrar}
             selectedIds={seleccionMultiple}
             onToggleSelect={alternarSeleccionMultiple}
             onSelectRange={elegirRango}
@@ -989,7 +994,7 @@ export default function NuevaVenta() {
         </section>
 
         <aside className="space-y-4">
-          {esEncargado && prePedidos.length > 0 && (
+          {puedeAprobar && prePedidos.length > 0 && (
             <section className="card p-4 space-y-2.5 border-warning/40 animate-pre-pedido-buzz">
               <h2 className="font-semibold flex items-center gap-2">
                 <Icon.bell width={18} height={18} className="text-warningText" />
@@ -1221,17 +1226,19 @@ export default function NuevaVenta() {
                             {formatHora(it.orderedAt)} · {money(it.price)}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setEliminandoPrePedido(it)}
-                          aria-label={`Eliminar ${it.name} del pre-pedido`}
-                          className="text-muted hover:text-ocupada shrink-0 p-1"
-                        >
-                          <Icon.trash width={16} height={16} />
-                        </button>
+                        {(puedePedir || puedeAprobar) && (
+                          <button
+                            type="button"
+                            onClick={() => setEliminandoPrePedido(it)}
+                            aria-label={`Eliminar ${it.name} del pre-pedido`}
+                            className="text-muted hover:text-ocupada shrink-0 p-1"
+                          >
+                            <Icon.trash width={16} height={16} />
+                          </button>
+                        )}
                       </div>
                     ))}
-                    {esEncargado ? (
+                    {puedeAprobar ? (
                       <button
                         onClick={enviarPrePedido}
                         disabled={enviandoPrePedido}
@@ -1272,7 +1279,7 @@ export default function NuevaVenta() {
                             </div>
                           )}
                         </div>
-                        {it.status === 'ACTIVE' && (
+                        {it.status === 'ACTIVE' && puedeDevolver && (
                           <button
                             onClick={() => setDevolviendo(it)}
                             className="text-xs font-semibold text-ocupada hover:underline shrink-0"
@@ -1389,6 +1396,9 @@ export default function NuevaVenta() {
 
           <div className="card p-4">
             <h2 className="font-semibold mb-3">Productos sugeridos</h2>
+            {!puedePedir && (
+              <p className="text-sm text-muted mb-3">No tienes permiso para tomar pedidos. Pídeselo al administrador.</p>
+            )}
             <div className="relative mb-3">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted">
                 <Icon.search />
@@ -1428,13 +1438,13 @@ export default function NuevaVenta() {
                 // "Permitir vender sin stock de insumo"). El backend tambien
                 // lo valida (ver POST /orders/:id/items); esto solo evita el
                 // viaje al servidor para avisarlo.
-                const bloqueado = agotado && p.kind === 'PREPARED' && p.recipe?.permiteVentaSinStock === false
+                const bloqueado = !puedePedir || (agotado && p.kind === 'PREPARED' && p.recipe?.permiteVentaSinStock === false)
                 return (
                   <button
                     key={p.id}
                     onClick={(e) => !bloqueado && agregarProducto(p, e.currentTarget)}
                     disabled={bloqueado}
-                    title={bloqueado ? 'No hay stock suficiente para preparar este producto' : undefined}
+                    title={puedePedir && bloqueado ? 'No hay stock suficiente para preparar este producto' : undefined}
                     style={{ borderColor: agotado ? undefined : p.category.color }}
                     className={`grupo-cenefa flex items-center gap-2.5 text-left p-2.5 rounded-xl border
                                hover:bg-surface transition-colors ${
@@ -1511,7 +1521,7 @@ export default function NuevaVenta() {
         <DivisionCuenta
           orderId={order.id}
           tenant={session?.tenant}
-          role={session?.user.role}
+          puedeCobrar={puedeCobrar}
           puedeDescuento={puedeDescuento}
           onVolver={() => {
             setDividiendo(false)

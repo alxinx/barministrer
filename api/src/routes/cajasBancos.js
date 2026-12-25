@@ -1,6 +1,6 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requireRole } from '../middleware/auth.js'
+import { requirePermission } from '../middleware/permissions.js'
 import { requireModule } from '../middleware/modules.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
@@ -13,7 +13,7 @@ export const cajasBancosRoutes = Router()
 // registrar un abono (ver CerrarCuentaModal.jsx y ClienteDetalle.jsx):
 // cualquier rol que cobra la necesita, no solo ADMIN, a diferencia del resto
 // de este modulo. Solo nombre/tipo, nada de saldos ni movimientos. Declarada
-// ANTES del requireRole('ADMIN') de abajo para quedar fuera de esa cerca;
+// ANTES del requirePermission de abajo para quedar fuera de esa cerca;
 // requireModule igual aplica, asi que con el modulo apagado devuelve vacio y
 // el frontend cae solo a los metodos genericos de siempre.
 cajasBancosRoutes.get('/cajas-bancos/cuentas-pago', requireModule('moduloCajasBancos'), async (req, res) => {
@@ -26,15 +26,15 @@ cajasBancosRoutes.get('/cajas-bancos/cuentas-pago', requireModule('moduloCajasBa
 })
 
 // Modulo activable por tenant (ver Tenant.moduloCajasBancos) y, dentro de el,
-// siempre solo ADMIN: es dinero real de la operacion del bar, mismo criterio
-// que merma/descuentos. No hay flag delegable a CAJERO para este modulo.
+// de fabrica solo ADMIN: es dinero real de la operacion del bar. El dueno lo
+// puede delegar con el permiso gestionaCajasBancos.
 // Con path explicito: sin el, un router.use() de Express corre para
 // CUALQUIER pedido que llegue a este router sin importar la ruta, incluidos
 // los que no matchean nada aqui y deberian caer al siguiente router montado
 // en server.js (los demas routers montados despues de este en /api)-- los
 // bloqueaba con "modulo no activado" aunque no tuvieran nada que ver con
 // cajas y bancos.
-cajasBancosRoutes.use('/cajas-bancos', requireModule('moduloCajasBancos'), requireRole('ADMIN'))
+cajasBancosRoutes.use('/cajas-bancos', requireModule('moduloCajasBancos'), requirePermission('gestionaCajasBancos'))
 
 const TIPOS_CUENTA = ['CAJA', 'BANCO', 'BILLETERA']
 
@@ -177,7 +177,7 @@ cajasBancosRoutes.post('/cajas-bancos/cuentas/:id/movimientos', async (req, res)
   if (!cuenta) return res.status(400).json({ error: 'Esa cuenta no existe' })
 
   // Igual que la merma en inventory.js: la sesion ya tiene que ser ADMIN
-  // (requireRole arriba), el PIN solo reconfirma que hay un encargado
+  // (requirePermission arriba), el PIN solo reconfirma que hay un encargado
   // presente -- acepta el de cualquier ADMIN/CAJERO activo, no exige que sea
   // especificamente el del ADMIN logueado.
   if (await pinLimitExcedido(req, res)) return

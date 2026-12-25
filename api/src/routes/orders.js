@@ -1,7 +1,6 @@
 import { Router } from 'express'
 import { prisma } from '../lib/prisma.js'
-import { requireRole } from '../middleware/auth.js'
-import { tienePermiso } from '../middleware/permissions.js'
+import { requireAlguno, requirePermission, tienePermiso } from '../middleware/permissions.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin, verificarPinPropio } from '../lib/pin.js'
 import { avisarEncargados, avisarTenant } from '../lib/realtime.js'
@@ -14,8 +13,16 @@ import { primerPedido } from '../lib/comandas.js'
 import { asignarRestanteAlUltimo } from '../lib/divisionOps.js'
 
 export const orderRoutes = Router()
-const puedeCerrar = requireRole('ADMIN', 'CAJERO') // cobrar/cerrar cuenta no es cosa de mesera
-const puedeGestionarPrePedidos = requireRole('ADMIN', 'CAJERO') // ambos se enteran y ambos pueden aprobar
+// De fabrica, cobrar y aprobar pre-pedidos es de admin y cajero, no de mesera
+// (ver lib/permisos.js).
+const puedeCerrar = requirePermission('cobra')
+const puedeGestionarPrePedidos = requirePermission('apruebaPrePedidos')
+
+// En mostrador vende quien cobra, aunque no tome pedidos de mesa.
+function puedePedir(auth, esMostrador) {
+  return tienePermiso(auth, 'tomaPedidos') || (esMostrador && tienePermiso(auth, 'cobra'))
+}
+const SIN_PERMISO_PEDIR = 'No tienes permiso para tomar pedidos. Pídeselo al administrador.'
 
 const ITEM_INCLUDE = {
   createdBy: { select: { id: true, name: true } },
@@ -332,7 +339,7 @@ orderRoutes.get('/orders/pending', puedeGestionarPrePedidos, async (req, res) =>
 // Todas las cuentas abiertas del bar (cualquier mesa), para la pantalla de
 // cierre de turno: ahi se decide si se cobran todas antes de cerrar o se
 // dejan pasar al siguiente turno.
-orderRoutes.get('/orders/open', puedeCerrar, async (req, res) => {
+orderRoutes.get('/orders/open', requireAlguno(['cobra', 'manejaCaja']), async (req, res) => {
   const orders = await prisma.order.findMany({
     where: { tenantId: req.auth.tenantId, status: 'OPEN' },
     include: ORDER_INCLUDE,
@@ -373,8 +380,8 @@ orderRoutes.post('/orders', async (req, res) => {
   // mostrador son dos cuentas) y solo para quien puede cobrar -- la mesera
   // no cobra, asi que una venta para llevar suya quedaria colgada.
   if (mostrador) {
-    if (!['ADMIN', 'CAJERO'].includes(req.auth.role)) {
-      return res.status(403).json({ error: 'Solo el cajero o el administrador hacen ventas de mostrador' })
+    if (!tienePermiso(req.auth, 'cobra')) {
+      return res.status(403).json({ error: 'Solo quien puede cobrar hace ventas de mostrador' })
     }
     const shift = await prisma.shift.findFirst({ where: { tenantId: req.auth.tenantId, status: 'OPEN' } })
     if (!shift) return res.status(400).json({ error: 'No hay un turno abierto. Abre caja antes de vender.' })
@@ -385,6 +392,7 @@ orderRoutes.post('/orders', async (req, res) => {
     return res.status(201).json({ ...order, total: total(order) })
   }
 
+  if (!puedePedir(req.auth, false)) return res.status(403).json({ error: SIN_PERMISO_PEDIR })
   if (!tableIdPedida) return res.status(400).json({ error: 'Elige una mesa' })
 
   const tablaPedida = await prisma.barTable.findFirst({ where: { id: tableIdPedida, tenantId: req.auth.tenantId } })
@@ -448,6 +456,7 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
   })
   if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })
   if (order.status !== 'OPEN') return res.status(400).json({ error: 'Esta cuenta ya esta cerrada' })
+  if (!puedePedir(req.auth, !order.tableId)) return res.status(403).json({ error: SIN_PERMISO_PEDIR })
   if (mostradorVencido(order)) {
     return res.status(400).json({
       error: 'Esta venta de mostrador lleva más de 10 minutos: ya no puede seguir en mostrador. Cóbrala, vacíala o pásala a una mesa.',
@@ -461,7 +470,7 @@ orderRoutes.post('/orders/:id/items', async (req, res) => {
 
   // En mostrador el cajero esta vendiendo y cobrando ahi mismo: no hay
   // pre-pedido que aprobar (el pre-pedido existe para lo que anota la mesera).
-  const directo = req.auth.role === 'ADMIN' || (!order.tableId && req.auth.role === 'CAJERO')
+  const directo = req.auth.role === 'ADMIN' || (!order.tableId && tienePermiso(req.auth, 'cobra'))
   const status = directo ? 'ACTIVE' : 'PENDING'
   const notaVenta = order.tableId ? 'Venta directa (admin)' : 'Venta de mostrador'
   const data = []
@@ -633,7 +642,7 @@ orderRoutes.post('/orders/:id/send', puedeGestionarPrePedidos, async (req, res) 
 // separados en el tiempo (ver primerPedido) sale solo el mas viejo, y
 // `pendientes` le dice a la pantalla cuantas lineas faltan para que vuelva a
 // llamar.
-orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, res) => {
+orderRoutes.post('/orders/:id/comanda', requireAlguno(['apruebaPrePedidos', 'cobra']), async (req, res) => {
   const order = await prisma.order.findFirst({
     where: { id: req.params.id, tenantId: req.auth.tenantId },
     include: { table: { select: { number: true } } },
@@ -683,7 +692,7 @@ orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, re
   })
 })
 
-orderRoutes.delete('/orders/:id/items/:itemId', async (req, res) => {
+orderRoutes.delete('/orders/:id/items/:itemId', requireAlguno(['tomaPedidos', 'apruebaPrePedidos']), async (req, res) => {
   const order = await prisma.order.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } })
   if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })
   if (order.status !== 'OPEN') return res.status(400).json({ error: 'Esta cuenta ya esta cerrada' })
@@ -720,7 +729,7 @@ const GRACIA_DEVOLUCION_MS = 60_000
 // mesero si, con su PROPIO PIN -- no el de un encargado -- para que quede
 // registrado quien lo autorizo sin depender de que haya un admin presente.
 // No se borra, queda marcado como devuelto con quien lo autorizo.
-orderRoutes.patch('/orders/:id/items/:itemId/void', async (req, res) => {
+orderRoutes.patch('/orders/:id/items/:itemId/void', requirePermission('devuelveProductos'), async (req, res) => {
   const order = await prisma.order.findFirst({ where: { id: req.params.id, tenantId: req.auth.tenantId } })
   if (!order) return res.status(404).json({ error: 'Cuenta no encontrada' })
   if (order.status !== 'OPEN') return res.status(400).json({ error: 'Esta cuenta ya esta cerrada' })
@@ -1061,7 +1070,7 @@ orderRoutes.post('/orders/:id/close', puedeCerrar, async (req, res) => {
       if (discountAmount > cuenta) {
         return res.status(400).json({ error: 'El descuento no puede ser mayor al valor de la cuenta' })
       }
-      if (!(await tienePermiso(req.auth, 'cajeroAplicaDescuentos'))) {
+      if (!tienePermiso(req.auth, 'aplicaDescuentos')) {
         return res.status(403).json({ error: 'Tu rol no puede aplicar descuentos' })
       }
       costos = await calcularCostos(order.items, req.auth.tenantId)

@@ -13,7 +13,7 @@ import ReciboPie from '../components/ReciboPie'
 import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useShift } from '../context/ShiftContext'
 import { useAuth } from '../context/AuthContext'
-import { puedePagarCompras } from '../lib/permisos'
+import { puede } from '../lib/permisos'
 import { getCategories } from '../lib/categoriesStore'
 import { parseISOLocal, calcularRangoDias, isoLocal } from '../lib/fechas'
 import { prepararFactura } from '../lib/image'
@@ -1290,7 +1290,7 @@ function CompraForm({
   // crédito. La recepción y el borrador se autorizan desde la confirmación.
   // Un cajero sin el subpermiso de pagos solo puede dejarla a crédito.
   const { session } = useAuth()
-  const puedePagar = puedePagarCompras(session)
+  const puedePagar = puede(session, 'pagaCompras')
   const [pagarAhora, setPagarAhora] = useState(puedePagar)
   const [filasPago, setFilasPago] = useState([])
   const [cuentasPago, setCuentasPago] = useState([])
@@ -2933,7 +2933,7 @@ function CompraDetalle({
   const [modalPago, setModalPago] = useState(false)
   const [modalAnular, setModalAnular] = useState(false)
   const { session } = useAuth()
-  const puedePagar = puedePagarCompras(session)
+  const puedePagar = puede(session, 'pagaCompras')
   const [modalRecibir, setModalRecibir] = useState(false)
   const [subiendoFactura, setSubiendoFactura] = useState(false)
   const [errorFactura, setErrorFactura] = useState('')
@@ -3397,7 +3397,7 @@ function AnularModal({ compra, onCancel, onAnulada }) {
 function RecibirModal({ compra, onCancel, onRecibida }) {
   const { shift } = useShift()
   const { session } = useAuth()
-  const puedePagar = puedePagarCompras(session)
+  const puedePagar = puede(session, 'pagaCompras')
   const [cuentasPago, setCuentasPago] = useState([])
   const [pagarAhora, setPagarAhora] = useState(puedePagar)
   const [filasPago, setFilasPago] = useState([])

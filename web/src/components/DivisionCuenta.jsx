@@ -27,7 +27,7 @@ import { usePinVerificado } from '../hooks/usePinVerificado'
  * todos pagaron (o se les fio), la cuenta se cierra sola y la mesa queda
  * libre. Todos los montos los calcula el servidor; aqui solo se muestran.
  */
-export default function DivisionCuenta({ orderId, tenant, role, puedeDescuento, onVolver, onSalir, onCerrada }) {
+export default function DivisionCuenta({ orderId, tenant, puedeCobrar, puedeDescuento, onVolver, onSalir, onCerrada }) {
   const [estado, setEstado] = useState(null)
   const [seleccion, setSeleccion] = useState(() => new Set())
   const [error, setError] = useState('')
@@ -40,7 +40,6 @@ export default function DivisionCuenta({ orderId, tenant, role, puedeDescuento, 
   const [verQr, setVerQr] = useState(false)
   const [ajustesAbiertos, setAjustesAbiertos] = useState(false)
   const [avisoCaja, setAvisoCaja] = useState(null)
-  const puedeCobrar = role === 'ADMIN' || role === 'CAJERO'
 
   const cargar = useCallback(async () => {
     try {

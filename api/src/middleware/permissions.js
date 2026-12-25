@@ -1,37 +1,18 @@
-import { prisma } from '../lib/prisma.js'
-
-// ADMIN siempre tiene el permiso. Los demas roles en `roles` solo lo tienen
-// si el dueno del bar prendio ese flag puntual para su tenant (ver
-// Tenant.cajero*). Por defecto todos los flags estan en false, asi que el
-// comportamiento no cambia hasta que alguien lo active desde
-// /configuracion/permisos.
-export async function tienePermiso(auth, flag, roles = ['CAJERO']) {
-  if (auth.role === 'ADMIN') return true
-  if (!roles.includes(auth.role)) return false
-  const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId }, select: { [flag]: true } })
-  return Boolean(tenant?.[flag])
+// req.auth.permisos ya viene resuelto (rol + ajustes de la persona) y fresco
+// de la base en cada peticion: ver requireAuth y lib/permisos.js. Quitarle un
+// permiso a alguien le corta el acceso de una, sin que vuelva a entrar.
+export function tienePermiso(auth, clave) {
+  return Boolean(auth.permisos[clave])
 }
 
-// Subpermiso: el cajero lo tiene solo si el dueno prendio el permiso padre Y
-// el subpermiso (ej. cajeroGestionaInventario + cajeroPagaCompras). Apagar el
-// padre apaga todos sus hijos sin tener que tocarlos uno por uno.
-export async function tieneSubpermiso(auth, padre, hijo) {
-  if (auth.role === 'ADMIN') return true
-  if (auth.role !== 'CAJERO') return false
-  const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId }, select: { [padre]: true, [hijo]: true } })
-  return Boolean(tenant?.[padre] && tenant?.[hijo])
+export function requirePermission(clave, mensaje) {
+  return requireAlguno([clave], mensaje)
 }
 
-export function requireSubpermiso(padre, hijo, mensaje = 'Tu rol no permite esta accion') {
-  return async (req, res, next) => {
-    if (await tieneSubpermiso(req.auth, padre, hijo)) return next()
+/** Para lo que comparten varios modulos (ej. buscar un cliente al cobrar). */
+export function requireAlguno(claves, mensaje = 'No tienes permiso para esta acción. Pídeselo al administrador.') {
+  return (req, res, next) => {
+    if (claves.some((clave) => tienePermiso(req.auth, clave))) return next()
     res.status(403).json({ error: mensaje })
-  }
-}
-
-export function requirePermission(flag, roles = ['CAJERO']) {
-  return async (req, res, next) => {
-    if (await tienePermiso(req.auth, flag, roles)) return next()
-    res.status(403).json({ error: 'Tu rol no permite esta accion' })
   }
 }

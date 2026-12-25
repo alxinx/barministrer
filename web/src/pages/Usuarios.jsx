@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useAuth } from '../context/AuthContext'
 import { Icon } from '../components/Icons'
@@ -95,6 +96,16 @@ export default function Usuarios() {
             >
               {u.active ? 'Activo' : 'Desactivado'}
             </button>
+
+            {esAdminReal && u.active && u.role !== 'ADMIN' && (
+              // En celular la fila no da para un boton mas: se llega desde Configuracion.
+              <Link
+                to={`/configuracion/permisos?usuario=${u.id}`}
+                className="btn-ghost h-8 px-3 text-xs shrink-0 max-sm:hidden"
+              >
+                Permisos
+              </Link>
+            )}
 
             <button
               onClick={() => setTarget(u)}

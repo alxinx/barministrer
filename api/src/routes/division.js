@@ -1,9 +1,8 @@
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import { prisma } from '../lib/prisma.js'
-import { requireRole } from '../middleware/auth.js'
 import { requireModule } from '../middleware/modules.js'
-import { tienePermiso } from '../middleware/permissions.js'
+import { requirePermission, tienePermiso } from '../middleware/permissions.js'
 import { pinLimitExcedido, pinIncorrecto } from '../middleware/rateLimit.js'
 import { verificarPin } from '../lib/pin.js'
 import { avisarTenant, avisarSplit, expulsarDelSplit, terminarSplit } from '../lib/realtime.js'
@@ -37,7 +36,7 @@ import { ErrorDivision, asignarLinea, repartirIguales, limpiarSubcuenta, asignar
 
 export const divisionRoutes = Router()
 divisionRoutes.use('/orders/:id/division', requireModule('moduloDivisionCuenta'))
-const puedeCobrar = requireRole('ADMIN', 'CAJERO')
+const puedeCobrar = requirePermission('cobra')
 const METODOS_CONTADO = ['EFECTIVO', 'TRANSFERENCIA', 'NEQUI', 'DATAFONO']
 
 // Cuenta abierta del tenant con todo lo que la division necesita.
@@ -189,7 +188,7 @@ divisionRoutes.patch('/orders/:id/division/ajustes', puedeCobrar, async (req, re
       return res.status(400).json({ error: 'El descuento no puede ser negativo ni mayor a la cuenta' })
     }
     if (descuentoNuevo > 0) {
-      if (!(await tienePermiso(req.auth, 'cajeroAplicaDescuentos'))) {
+      if (!tienePermiso(req.auth, 'aplicaDescuentos')) {
         return res.status(403).json({ error: 'Tu rol no puede aplicar descuentos' })
       }
       const costos = await calcularCostos(order.items, req.auth.tenantId)

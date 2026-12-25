@@ -5,11 +5,9 @@ import { resolverTokenSplit, resolverInvitado } from './division.js'
 
 let io = null
 
-// Pre-pedidos: admin y cajero necesitan verlos en vivo (ambos manejan caja y
-// pueden estar pendientes de que llegue la mesera), asi que cada socket se une
-// al cuarto de su propio tenant (nunca al de otro) si su rol es uno de esos
-// dos. Solo ADMIN puede aprobar y enviar a la barra; eso se valida aparte en
-// la ruta, no aqui. La mesera no se conecta a esto.
+// Pre-pedidos y cuentas divididas: los ve en vivo quien aprueba pedidos o
+// cobra (de fabrica admin y cajero, no la mesera). Cada socket se une al cuarto
+// de su propio tenant, nunca al de otro, segun los permisos leidos de la base.
 function salaEncargados(tenantId) {
   return `tenant:${tenantId}:encargados`
 }
@@ -19,6 +17,12 @@ function salaEncargados(tenantId) {
 // abrio o cerro una mesa sin tener que refrescar la pagina.
 function salaTenant(tenantId) {
   return `tenant:${tenantId}`
+}
+
+function ubicarEnSalaEncargados(socket, { tenantId, permisos }) {
+  const sala = salaEncargados(tenantId)
+  if (permisos.apruebaPrePedidos || permisos.cobra) socket.join(sala)
+  else socket.leave(sala)
 }
 
 export function initRealtime(httpServer, corsOrigins) {
@@ -39,9 +43,8 @@ export function initRealtime(httpServer, corsOrigins) {
   })
 
   io.on('connection', (socket) => {
-    const { tenantId, role } = socket.data.auth
-    socket.join(salaTenant(tenantId))
-    if (role === 'ADMIN' || role === 'CAJERO') socket.join(salaEncargados(tenantId))
+    socket.join(salaTenant(socket.data.auth.tenantId))
+    ubicarEnSalaEncargados(socket, socket.data.auth)
     // Un socket nunca vive mas que su sesion: al vencer el token se corta, y
     // para reconectarse tiene que traer uno vigente (el handshake lo valida
     // de nuevo, con el tenant y el rol actuales de la cuenta).
@@ -90,6 +93,26 @@ export async function desconectarUsuario(tenantId, userId) {
   if (!io) return
   const sockets = await io.in(salaTenant(tenantId)).fetchSockets()
   await Promise.all(sockets.filter((socket) => socket.data.auth?.userId === userId).map((socket) => socket.disconnect(true)))
+}
+
+/**
+ * Cambiaron los permisos de un rol o de alguien: cada socket ya conectado pasa
+ * a la sala que le toca ahora, y las pantallas abiertas vuelven a pedir la
+ * sesion (menu y botones se ajustan sin volver a entrar).
+ */
+export async function refrescarPermisos(tenantId) {
+  if (!io) return
+  const sockets = await io.in(salaTenant(tenantId)).fetchSockets()
+  await Promise.all(
+    sockets.map(async (socket) => {
+      try {
+        ubicarEnSalaEncargados(socket, await verifyToken(socket.handshake.auth?.token))
+      } catch {
+        socket.disconnect(true) // sesion vencida o cuenta desactivada
+      }
+    })
+  )
+  avisarTenant(tenantId, 'tenant:actualizado', {})
 }
 
 export function desconectarTenant(tenantId) {

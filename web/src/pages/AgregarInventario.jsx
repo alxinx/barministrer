@@ -11,7 +11,7 @@ import { usePinVerificado } from '../hooks/usePinVerificado'
 import { useRecargaEnVivo, AREAS_MERCANCIA } from '../hooks/useRecargaEnVivo'
 import { etiquetaCuenta } from '../lib/mesa'
 import { esCantidadEnMedios } from '../lib/recetas'
-import { puedeAjustarStock } from '../lib/permisos'
+import { puede } from '../lib/permisos'
 import HojaAnimada from '../components/HojaAnimada'
 
 const CLAVE_VISTA = 'licorplus:inventarioVista'
@@ -29,8 +29,8 @@ export default function AgregarInventario() {
   const { session } = useAuth()
   const esAdmin = session?.user?.role === 'ADMIN'
   // Ajustar el conteo fisico: admin, o cajero con el subpermiso (ver
-  // cajeroAjustaStock en /configuracion/permisos).
-  const puedeAjustar = puedeAjustarStock(session)
+  // ajustaStock en /configuracion/permisos).
+  const puedeAjustar = puede(session, 'ajustaStock')
   const [products, setProducts] = useState([])
   const [insumos, setInsumos] = useState([])
   const [categories, setCategories] = useState([])

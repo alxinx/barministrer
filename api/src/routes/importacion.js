@@ -11,7 +11,7 @@ export const importacionRoutes = Router()
 // Carga masiva: pensada para que el dueño migre su catálogo inicial desde un
 // Excel en vez de registrar insumo por insumo. Mas blast radius que un CRUD
 // de un solo registro (puede crear/tocar decenas de filas de una), por eso
-// ADMIN real y no delegable con cajeroGestionaInventario/cajeroEditaCatalogo.
+// ADMIN real y no delegable con gestionaInventario/editaCatalogo.
 const soloAdmin = requireRole('ADMIN')
 
 function errorDeValidacion(mensaje) {
