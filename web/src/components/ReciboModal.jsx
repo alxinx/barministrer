@@ -155,18 +155,17 @@ export default function ReciboModal({ order, splitCount, tenant, onClose, autoPr
   }
 
   // Si hay impresora emparejada sale directo, sin dialogo del navegador. Si
-  // ademas hubo pago en efectivo, el cajon se abre solo detras del tiquete —
-  // es el unico caso real donde hay que tocar plata en ese momento.
+  // ademas hubo pago en efectivo, el cajon se abre solo — es el unico caso
+  // real donde hay que tocar plata en ese momento. Va ANTES de la tirilla: la
+  // impresora atiende en orden, y si no el cajero espera a que salga todo el
+  // papel para poder dar el cambio.
   async function imprimir() {
-    const bytes = await construirTicketRaster(tenant, lineasTicket())
-    const ok = await imprimirSilencioso(bytes)
-    if (!ok) {
-      window.print()
-      return
-    }
     // Al reimprimir una factura vieja (abreCajon=false) el pago ya ocurrio:
     // abrir el cajon ahi no tiene motivo.
     if (abreCajon && order.payments.some((p) => p.method === 'EFECTIVO')) await abrirCajon()
+    const bytes = await construirTicketRaster(tenant, lineasTicket())
+    const ok = await imprimirSilencioso(bytes)
+    if (!ok) window.print()
   }
 
   useEffect(() => {

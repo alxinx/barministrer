@@ -11,7 +11,7 @@ import ReciboPie from './ReciboPie'
  * Comprobante de abono a credito: misma tirilla que el recibo de venta, pero
  * mas corta (un solo movimiento). Se abre sola al registrar el abono. Con
  * impresora emparejada sale directo por USB sin dialogo, y si el abono fue
- * en efectivo abre el cajon detras del tiquete (igual que una venta).
+ * en efectivo abre el cajon antes del tiquete (igual que una venta).
  */
 // abreCajon=false al reimprimir desde el historial: el cajon solo se abre
 // cuando de verdad entra plata, no al sacar una copia.
@@ -39,13 +39,10 @@ export default function ReciboAbonoModal({ payment, customer, tenant, onClose, a
   }
 
   async function imprimir() {
+    if (abreCajon && payment.method === 'EFECTIVO') await abrirCajon()
     const bytes = await construirTicketRaster(tenant, lineasTicket())
     const ok = await imprimirSilencioso(bytes)
-    if (!ok) {
-      window.print()
-      return
-    }
-    if (abreCajon && payment.method === 'EFECTIVO') await abrirCajon()
+    if (!ok) window.print()
   }
 
   useEffect(() => {

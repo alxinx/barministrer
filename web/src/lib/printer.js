@@ -51,8 +51,27 @@ export function setPinCajon(pin) {
   localStorage.setItem(CLAVE_PIN_CAJON, String(pin))
 }
 
-function baudRate() {
+// Tiene que ser la misma que trae configurada la impresora (sale en su hoja
+// de autoprueba). La tirilla va como imagen, asi que a 9600 una venta normal
+// tarda cerca de un minuto en salir; a 115200, unos segundos.
+export const VELOCIDADES = [9600, 19200, 38400, 57600, 115200]
+
+export function baudRate() {
   return Number(localStorage.getItem(CLAVE_BAUD)) || 9600
+}
+
+// La velocidad solo se fija al abrir el puerto: cambiarla exige cerrarlo y
+// volverlo a abrir. Va por la misma fila de enviar() para no cortar una
+// tirilla que todavia este saliendo.
+export function setBaudRate(n) {
+  localStorage.setItem(CLAVE_BAUD, String(n))
+  const turno = fila.then(async () => {
+    if (!estaConectada()) return
+    await puerto.close()
+    await puerto.open({ baudRate: n })
+  })
+  fila = turno.catch(() => {})
+  return turno
 }
 
 export function estaConectada() {

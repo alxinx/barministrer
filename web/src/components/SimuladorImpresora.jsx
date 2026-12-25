@@ -10,9 +10,9 @@ import { Icon } from './Icons'
  * mandado a la impresora termica, decodificado en vez de impreso.
  *
  * Acumula en una cola en vez de reemplazar: una venta en efectivo dispara
- * DOS eventos seguidos (la tirilla y despues el pulso del cajon, ver
+ * DOS eventos seguidos (el pulso del cajon y despues la tirilla, ver
  * abrirCajon en printer.js) -- si el segundo pisara al primero, nunca se
- * alcanzaria a ver la tirilla.
+ * sabria que el cajon se abrio.
  */
 export default function SimuladorImpresora() {
   const [cola, setCola] = useState([])

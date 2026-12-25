@@ -25,6 +25,7 @@ export default function DatosBar() {
   const [anchoPapel, setAnchoPapelState] = useState(printer.anchoColumnas())
   const [modoSim, setModoSimState] = useState(printer.modoSimulador())
   const [pinCajon, setPinCajonState] = useState(printer.pinCajon())
+  const [velocidad, setVelocidadState] = useState(printer.baudRate())
   const [confirmandoDesemparejar, setConfirmandoDesemparejar] = useState(false)
 
   useEffect(() => {
@@ -52,6 +53,19 @@ export default function DatosBar() {
       await printer.desemparejar()
     } catch (err) {
       setErrorImpresora(err.message)
+    } finally {
+      setImpresoraConectada(printer.estaConectada())
+    }
+  }
+
+  async function cambiarVelocidad(n) {
+    setErrorImpresora('')
+    setVelocidadState(n)
+    try {
+      await printer.setBaudRate(n)
+    } catch (err) {
+      console.error('[impresora] no se pudo cambiar la velocidad:', err)
+      setErrorImpresora('No se pudo cambiar la velocidad. Vuelve a emparejar la impresora.')
     } finally {
       setImpresoraConectada(printer.estaConectada())
     }
@@ -336,6 +350,24 @@ export default function DatosBar() {
                         80 mm (48 col)
                       </button>
                     </div>
+                  </div>
+
+                  <div>
+                    <label className="label" htmlFor="velocidad-impresora">Velocidad del puerto</label>
+                    <select
+                      id="velocidad-impresora"
+                      value={velocidad}
+                      onChange={(e) => cambiarVelocidad(Number(e.target.value))}
+                      className="field"
+                    >
+                      {printer.VELOCIDADES.map((v) => (
+                        <option key={v} value={v}>{v}</option>
+                      ))}
+                    </select>
+                    <p className="text-xs text-muted mt-1">
+                      Debe ser la misma de la impresora (sale en su hoja de configuración). Si imprime símbolos raros, no
+                      coincide. A 9600 las tirillas salen muy lentas: configura la impresora en 115200 si lo permite.
+                    </p>
                   </div>
 
                   <div>
