@@ -19,6 +19,7 @@ import TrasladarMesaModal from '../components/TrasladarMesaModal'
 import HistorialMesaModal from '../components/HistorialMesaModal'
 import ReciboModal from '../components/ReciboModal'
 import ComandaModal from '../components/ComandaModal'
+import ReimprimirComandaModal from '../components/ReimprimirComandaModal'
 import DivisionCuenta from '../components/DivisionCuenta'
 import QrDivisionModal from '../components/QrDivisionModal'
 import { QR_Y_FIAR_PAUSADOS } from '../lib/division'
@@ -60,7 +61,8 @@ export default function NuevaVenta() {
   const [fusionando, setFusionando] = useState(false)
   const [trasladando, setTrasladando] = useState(null) // {order, fromTableId} en traslado
   const [historial, setHistorial] = useState(null) // mesa cuyo historial se esta viendo
-  const [comanda, setComanda] = useState(null) // comanda de cocina recien numerada, para imprimir
+  const [comandas, setComandas] = useState(null) // comandas de cocina a imprimir, una por pedido
+  const [eligiendoComanda, setEligiendoComanda] = useState(false) // cual reimprimir, si hay varias
   const [imprimiendoComanda, setImprimiendoComanda] = useState(false)
   const [recibo, setRecibo] = useState(null) // {order, splitCount} de la ultima cuenta cerrada, para la tirilla
   const [prePedidos, setPrePedidos] = useState([]) // cola de pre-pedidos esperando que el admin los envie
@@ -283,6 +285,14 @@ export default function NuevaVenta() {
   const paraComanda = itemsActivos.filter(
     (i) => i.product?.kind === 'PREPARED' && i.product.recipe?.preparaEnCocina && i.comandaNumber == null
   )
+  // Comandas que ya salieron en esta cuenta, la mas reciente primero.
+  const comandasImpresas = [...new Set(itemsActivos.map((i) => i.comandaNumber).filter((n) => n != null))]
+    .sort((a, b) => b - a)
+    .map((numero) => ({ numero, items: itemsActivos.filter((i) => i.comandaNumber === numero) }))
+  const hayComanda = paraComanda.length > 0 || comandasImpresas.length > 0
+  let textoComanda = `${comandasImpresas.length} impresas`
+  if (paraComanda.length) textoComanda = `${paraComanda.reduce((n, i) => n + i.qty, 0)} para cocina`
+  else if (comandasImpresas.length === 1) textoComanda = `#${comandasImpresas[0].numero}`
   const itemsPendientes = order?.items?.filter((i) => i.status === 'PENDING') || []
   // Al operador le importa lo ultimo que mando a la barra, no lo primero: la
   // API devuelve order.items en orden cronologico (lo necesita el recibo y el
@@ -446,17 +456,26 @@ export default function NuevaVenta() {
 
   // Numera y marca en el servidor lo que va a cocina, y recien con esa
   // respuesta imprime: asi el numero del papel es el mismo que quedo
-  // guardado y la siguiente comanda no repite estas lineas.
-  async function imprimirComanda() {
+  // guardado y la siguiente comanda no repite estas lineas. El servidor da una
+  // comanda por pedido: se repite hasta que no quede nada pendiente.
+  async function imprimirComandas() {
     setImprimiendoComanda(true)
     setError('')
+    const nuevas = []
     try {
-      const nueva = await api(`/orders/${order.id}/comanda`, { method: 'POST' })
-      setComanda(nueva)
-      api(`/orders/${order.id}`).then(setOrder)
+      let nueva
+      do {
+        nueva = await api(`/orders/${order.id}/comanda`, { method: 'POST' })
+        nuevas.push(nueva)
+      } while (nueva.pendientes > 0)
     } catch (err) {
       show(err)
     } finally {
+      // Aunque una falle, las que ya se numeraron tienen que salir en papel.
+      if (nuevas.length) {
+        setComandas(nuevas)
+        api(`/orders/${order.id}`).then(setOrder).catch(show)
+      }
       setImprimiendoComanda(false)
     }
   }
@@ -466,6 +485,7 @@ export default function NuevaVenta() {
   // no con la que esta en pantalla: si otro equipo devolvio un plato, la
   // cocina no debe recibirlo de nuevo.
   async function reimprimirComanda(numero) {
+    setEligiendoComanda(false)
     setImprimiendoComanda(true)
     setError('')
     try {
@@ -476,19 +496,29 @@ export default function NuevaVenta() {
         setError(`Todos los productos de la comanda #${numero} ya se devolvieron: no hay nada que reimprimir`)
         return
       }
-      setComanda({
-        numero,
-        reimpresion: true,
-        mesa: actual.table?.number ?? null, // null = mostrador
-        createdAt: new Date(),
-        impresoPor: session?.user.name || null,
-        items,
-      })
+      setComandas([
+        {
+          numero,
+          reimpresion: true,
+          mesa: actual.table?.number ?? null, // null = mostrador
+          createdAt: new Date(),
+          impresoPor: session?.user.name || null,
+          items,
+        },
+      ])
     } catch (err) {
       show(err)
     } finally {
       setImprimiendoComanda(false)
     }
+  }
+
+  // Un solo boton para la cocina: lo nuevo va primero; sin nada nuevo,
+  // reimprime (y solo pregunta cual si hay mas de una).
+  function tocarComanda() {
+    if (paraComanda.length) imprimirComandas()
+    else if (comandasImpresas.length === 1) reimprimirComanda(comandasImpresas[0].numero)
+    else setEligiendoComanda(true)
   }
 
   function manejarDevuelto() {
@@ -1243,31 +1273,12 @@ export default function NuevaVenta() {
                           )}
                         </div>
                         {it.status === 'ACTIVE' && (
-                          <div className="flex flex-col items-end gap-1 shrink-0">
-                            {/* En la linea y no como boton aparte abajo: la
-                                tarjeta tiene alto fijo (ver arriba) y una
-                                cuenta puede llevar varias comandas. */}
-                            {puedeCobrar && it.comandaNumber != null && (
-                              <button
-                                type="button"
-                                onClick={() => reimprimirComanda(it.comandaNumber)}
-                                disabled={imprimiendoComanda}
-                                title={`Reimprimir comanda #${it.comandaNumber}`}
-                                aria-label={`Reimprimir comanda #${it.comandaNumber}`}
-                                className="flex items-center gap-1 rounded-lg border border-amber/60 px-2 py-1 text-xs font-semibold
-                                           text-amberText hover:bg-amber/10 disabled:opacity-50"
-                              >
-                                <Icon.printer width={14} height={14} />
-                                Reimprimir #{it.comandaNumber}
-                              </button>
-                            )}
-                            <button
-                              onClick={() => setDevolviendo(it)}
-                              className="text-xs font-semibold text-ocupada hover:underline"
-                            >
-                              Devolver
-                            </button>
-                          </div>
+                          <button
+                            onClick={() => setDevolviendo(it)}
+                            className="text-xs font-semibold text-ocupada hover:underline shrink-0"
+                          >
+                            Devolver
+                          </button>
                         )}
                       </li>
                     ))}
@@ -1332,7 +1343,7 @@ export default function NuevaVenta() {
                   onClick={abrirCobro}
                   disabled={!order || itemsActivos.length === 0}
                   className={`btn-ghost h-14 flex-1 min-w-0 border-ocupada/60 hover:bg-ocupada/10 ${
-                    paraComanda.length ? 'flex-col !gap-0 leading-tight' : ''
+                    hayComanda ? 'flex-col !gap-0 leading-tight' : ''
                   }`}
                 >
                   <span className="flex items-center gap-2">
@@ -1341,19 +1352,21 @@ export default function NuevaVenta() {
                   </span>
                   <span className="text-ocupada font-semibold ml-1">{money(order?.total || 0)}</span>
                 </button>
-                {paraComanda.length > 0 && (
+                {hayComanda && (
                   <button
                     type="button"
-                    onClick={imprimirComanda}
+                    onClick={tocarComanda}
                     disabled={imprimiendoComanda}
                     className="btn-ghost h-14 flex-1 min-w-0 flex-col !gap-0 leading-tight border-amber/60 hover:bg-amber/10"
                   >
                     <span className="flex items-center gap-2">
                       <Icon.printer width={18} height={18} className="text-amber" />
-                      <span className="font-bold text-ink uppercase text-sm">Imprimir comanda</span>
+                      <span className="font-bold text-ink uppercase text-sm">
+                        {paraComanda.length ? 'Imprimir comanda' : 'Reimprimir comanda'}
+                      </span>
                     </span>
                     <span className="text-amber text-xs font-semibold">
-                      {paraComanda.reduce((n, i) => n + i.qty, 0)} para cocina
+                      {textoComanda}
                     </span>
                   </button>
                 )}
@@ -1597,7 +1610,15 @@ export default function NuevaVenta() {
         />
       )}
 
-      {comanda && <ComandaModal comanda={comanda} tenant={session?.tenant} onClose={() => setComanda(null)} />}
+      {eligiendoComanda && (
+        <ReimprimirComandaModal
+          comandas={comandasImpresas}
+          onElegir={reimprimirComanda}
+          onCancel={() => setEligiendoComanda(false)}
+        />
+      )}
+
+      {comandas && <ComandaModal comandas={comandas} tenant={session?.tenant} onClose={() => setComandas(null)} />}
 
       {recibo && (
         <ReciboModal

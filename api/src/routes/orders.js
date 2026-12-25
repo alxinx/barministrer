@@ -10,6 +10,7 @@ import { resolverCuentaPago } from '../lib/cuentaPago.js'
 import { consumirInsumoFIFO, restaurarInsumoFIFO } from '../lib/consumoInsumo.js'
 import { etiquetaCuenta, liberarMesa, repartirDescuentoPorUtilidad, turnoParaCobrar, revocarQr, mostradorVencido } from '../lib/cuentas.js'
 import { avisarSplit } from '../lib/realtime.js'
+import { primerPedido } from '../lib/comandas.js'
 import { asignarRestanteAlUltimo } from '../lib/divisionOps.js'
 
 export const orderRoutes = Router()
@@ -628,6 +629,10 @@ orderRoutes.post('/orders/:id/send', puedeGestionarPrePedidos, async (req, res) 
 // Numero y marca de las lineas en la misma transaccion, con increment
 // atomico (igual que la factura): dos toques a la vez no sacan la misma
 // linea en dos comandas ni repiten numero.
+// Una llamada = una comanda = un pedido: si lo pendiente viene de pedidos
+// separados en el tiempo (ver primerPedido) sale solo el mas viejo, y
+// `pendientes` le dice a la pantalla cuantas lineas faltan para que vuelva a
+// llamar.
 orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, res) => {
   const order = await prisma.order.findFirst({
     where: { id: req.params.id, tenantId: req.auth.tenantId },
@@ -644,8 +649,9 @@ orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, re
       comandaNumber: null,
       product: { kind: 'PREPARED', recipe: { preparaEnCocina: true } },
     }
-    const items = await tx.orderItem.findMany({ where: filtro, orderBy: [{ orderedAt: 'asc' }, { id: 'asc' }] })
-    if (!items.length) return null
+    const sinImprimir = await tx.orderItem.findMany({ where: filtro, orderBy: [{ orderedAt: 'asc' }, { id: 'asc' }] })
+    if (!sinImprimir.length) return null
+    const items = primerPedido(sinImprimir)
     const tenant = await tx.tenant.update({
       where: { id: req.auth.tenantId },
       data: { lastComandaNumber: { increment: 1 } },
@@ -658,7 +664,7 @@ orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, re
       data: { comandaNumber: numero },
     })
     if (count !== items.length) throw new Error('COMANDA_CONCURRENTE')
-    return { numero, items }
+    return { numero, items, pendientes: sinImprimir.length - items.length }
   }).catch((e) => {
     if (e.message === 'COMANDA_CONCURRENTE') return 'concurrente'
     throw e
@@ -672,6 +678,7 @@ orderRoutes.post('/orders/:id/comanda', puedeGestionarPrePedidos, async (req, re
     mesa: order.table?.number ?? null, // null = mostrador
     createdAt: new Date(),
     impresoPor: req.auth.name || null,
+    pendientes: resultado.pendientes,
     items: resultado.items.map((i) => ({ id: i.id, name: i.name, qty: i.qty, orderedAt: i.orderedAt })),
   })
 })
