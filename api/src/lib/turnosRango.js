@@ -1,10 +1,8 @@
 import { prisma } from './prisma.js'
-import { rangoEntreFechas, sumarDias, turnoEnRango } from './fechas.js'
+import { rangoEntreFechas, turnoEnRango } from './fechas.js'
 
 export async function buscarTurnosDelRango(tenantId, desdeStr, hastaStr, timezone) {
-  const rango = rangoEntreFechas(desdeStr, hastaStr)
-  const desde = new Date(rango.desde.getTime() - 86400000)
-  const { hasta } = rango
+  const { desde, hasta } = rangoEntreFechas(desdeStr, hastaStr)
   const candidatos = await prisma.shift.findMany({
     where: { tenantId, openedAt: { gte: desde, lte: hasta } },
     select: {

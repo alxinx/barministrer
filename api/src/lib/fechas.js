@@ -9,29 +9,13 @@ export function sumarDias(fechaStr, delta) {
   return new Date(Date.parse(`${fechaStr}T00:00:00Z`) + delta * 86400000).toISOString().slice(0, 10)
 }
 
-function minutosDelDiaLocal(fecha, timezone) {
-  const partes = new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(fecha)
-  const hora = Number(partes.find((p) => p.type === 'hour').value)
-  const minuto = Number(partes.find((p) => p.type === 'minute').value)
-  return hora * 60 + minuto
-}
-
+// Un turno es del dia LOCAL en que abrio, completo, aunque cierre de
+// madrugada: la noche del viernes es del viernes. Cada turno cae en un solo
+// dia a proposito: contarlo tambien en el dia del cierre repetia sus ventas al
+// comparar dia por dia.
 export function turnoEnRango(shift, desdeStr, hastaStr, timezone) {
   const diaApertura = diaLocal(shift.openedAt, timezone)
-  if (diaApertura >= desdeStr && diaApertura <= hastaStr) return true
-
-  if (!shift.closedAt || diaApertura !== sumarDias(desdeStr, -1)) return false
-  const diaCierre = diaLocal(shift.closedAt, timezone)
-  return (
-    diaCierre >= desdeStr &&
-    diaCierre <= hastaStr &&
-    minutosDelDiaLocal(shift.closedAt, timezone) < 6 * 60
-  )
+  return diaApertura >= desdeStr && diaApertura <= hastaStr
 }
 
 // Las ultimas N fechas (como strings YYYY-MM-DD, de la mas vieja a la mas

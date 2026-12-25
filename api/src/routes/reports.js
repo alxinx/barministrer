@@ -37,12 +37,7 @@ reportRoutes.get('/reports/ventas', puedeVer, async (req, res) => {
   )
   const shiftIds = turnos.map((turno) => turno.id)
   const fechaPorTurno = new Map(
-    turnos.map((turno) => [
-      turno.id,
-      etiquetas.includes(diaLocal(turno.openedAt, tenant.timezone))
-        ? diaLocal(turno.openedAt, tenant.timezone)
-        : diaLocal(turno.closedAt, tenant.timezone),
-    ])
+    turnos.map((turno) => [turno.id, diaLocal(turno.openedAt, tenant.timezone)])
   )
   const fechaMovimiento = (shiftId, fecha) =>
     (shiftId && fechaPorTurno.get(shiftId)) || diaLocal(fecha, tenant.timezone)

@@ -100,9 +100,9 @@ function calcularVariacion(actual, anterior) {
 // sigue siendo por turno, con conteo ciego, en /shifts/:id/close).
 //
 // El turno no es el dia calendario (un viernes puede cerrar a las 3am del
-// sabado): tambien se incluye el turno abierto el dia anterior al rango si
-// cierra antes de las 6am durante el periodo consultado. No filtrar por el
-// momento de cada pago o devolucion: partiria un mismo turno entre dos dias.
+// sabado): cada turno cuenta completo en el dia en que abrio, y solo en ese
+// (ver turnoEnRango). No filtrar por el momento de cada pago o devolucion:
+// partiria un mismo turno entre dos dias.
 // Las cifras salen de sales.byMethod, el mismo snapshot que usa el cuadre.
 async function calcularMovimientos(tenantId, desdeStr, hastaStr, timezone) {
   const turnos = await buscarTurnosDelRango(tenantId, desdeStr, hastaStr, timezone)
@@ -394,12 +394,10 @@ shiftRoutes.get('/shifts', async (req, res) => {
 // fechas y por quien abrio / quien cerro. Un turno es del dia LOCAL en que
 // abrio (el del viernes que cierra a las 3 am es del viernes), que es la
 // fecha que muestra la lista: asi lo que se filtra y lo que se ve
-// coinciden. A proposito no usa turnoEnRango (reportes), que tambien mete
-// el turno de la noche anterior si cierra de madrugada -- en una lista eso
-// muestra un "sab 28" al filtrar el 29. El dia local depende de la zona del
-// bar y no cabe en un WHERE: se traen candidatos con colchon de un dia y se
-// filtra y pagina en memoria. Un bar cierra ~1 turno por dia, cientos al
-// año: es un volumen que aguanta.
+// coinciden, y es la misma regla de Caja y Reportes. El dia local depende
+// de la zona del bar y no cabe en un WHERE: se traen candidatos con colchon
+// de un dia y se filtra y pagina en memoria. Un bar cierra ~1 turno por dia,
+// cientos al año: es un volumen que aguanta.
 const POR_PAGINA = 10
 shiftRoutes.get('/shifts/historial', cajero, async (req, res) => {
   const tenantId = req.auth.tenantId
