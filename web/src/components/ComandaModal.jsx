@@ -7,9 +7,10 @@ import { imprimirSilencioso } from '../lib/printer'
  * Comanda de cocina: lo que hay que preparar, sin precios (a la cocina no le
  * sirven y no es un documento de cobro). Numero y mesa en grande: es lo que
  * la cocina lee de lejos para saber a donde va el plato. Se imprime sola al
- * abrirse; el boton "Imprimir" queda para reintentar si se trabo el papel,
- * porque estas lineas ya quedaron marcadas como enviadas y no vuelven a salir
- * en la siguiente comanda.
+ * abrirse. Estas lineas ya quedaron marcadas como enviadas y no salen en la
+ * siguiente comanda: si el papel fallo se reintenta aqui, o despues desde la
+ * cuenta (comanda.reimpresion). Esa copia va rotulada "REIMPRESIÓN" para que
+ * la cocina no prepare dos veces lo que ya tenia.
  */
 export default function ComandaModal({ comanda, tenant, onClose, autoPrint = true }) {
   const destino = comanda.mesa != null ? `MESA ${String(comanda.mesa).padStart(2, '0')}` : 'MOSTRADOR'
@@ -21,6 +22,7 @@ export default function ComandaModal({ comanda, tenant, onClose, autoPrint = tru
       // primera linea (es el nombre del bar en las demas tirillas).
       { texto: tenant?.name || '' },
       { texto: `COMANDA #${comanda.numero}`, centro: true, negrita: true, grande: true },
+      ...(comanda.reimpresion ? [{ texto: 'REIMPRESIÓN', centro: true, negrita: true, grande: true }] : []),
       { texto: destino, centro: true, negrita: true, grande: true },
       { texto: `${hora}${comanda.impresoPor ? ` · ${comanda.impresoPor}` : ''}`, centro: true },
       { raya: true },
@@ -53,6 +55,7 @@ export default function ComandaModal({ comanda, tenant, onClose, autoPrint = tru
         >
           <div className="text-center space-y-0.5">
             <p className="text-2xl font-extrabold">COMANDA #{comanda.numero}</p>
+            {comanda.reimpresion && <p className="text-lg font-bold">REIMPRESIÓN</p>}
             <p className="text-xl font-bold">{destino}</p>
             <p className="text-xs">
               {hora}

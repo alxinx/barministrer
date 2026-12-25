@@ -461,6 +461,36 @@ export default function NuevaVenta() {
     }
   }
 
+  // Vuelve a sacar una comanda ya numerada (se acabo el papel, se perdio): el
+  // mismo numero, sin gastar uno nuevo. Se arma con la cuenta recien pedida,
+  // no con la que esta en pantalla: si otro equipo devolvio un plato, la
+  // cocina no debe recibirlo de nuevo.
+  async function reimprimirComanda(numero) {
+    setImprimiendoComanda(true)
+    setError('')
+    try {
+      const actual = await api(`/orders/${order.id}`)
+      setOrder(actual)
+      const items = actual.items.filter((i) => i.status === 'ACTIVE' && i.comandaNumber === numero)
+      if (!items.length) {
+        setError(`Todos los productos de la comanda #${numero} ya se devolvieron: no hay nada que reimprimir`)
+        return
+      }
+      setComanda({
+        numero,
+        reimpresion: true,
+        mesa: actual.table?.number ?? null, // null = mostrador
+        createdAt: new Date(),
+        impresoPor: session?.user.name || null,
+        items,
+      })
+    } catch (err) {
+      show(err)
+    } finally {
+      setImprimiendoComanda(false)
+    }
+  }
+
   function manejarDevuelto() {
     setDevolviendo(null)
     api(`/orders/${order.id}`).then(setOrder)
@@ -1213,12 +1243,31 @@ export default function NuevaVenta() {
                           )}
                         </div>
                         {it.status === 'ACTIVE' && (
-                          <button
-                            onClick={() => setDevolviendo(it)}
-                            className="text-xs font-semibold text-ocupada hover:underline shrink-0"
-                          >
-                            Devolver
-                          </button>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            {/* En la linea y no como boton aparte abajo: la
+                                tarjeta tiene alto fijo (ver arriba) y una
+                                cuenta puede llevar varias comandas. */}
+                            {puedeCobrar && it.comandaNumber != null && (
+                              <button
+                                type="button"
+                                onClick={() => reimprimirComanda(it.comandaNumber)}
+                                disabled={imprimiendoComanda}
+                                title={`Reimprimir comanda #${it.comandaNumber}`}
+                                aria-label={`Reimprimir comanda #${it.comandaNumber}`}
+                                className="flex items-center gap-1 rounded-lg border border-amber/60 px-2 py-1 text-xs font-semibold
+                                           text-amberText hover:bg-amber/10 disabled:opacity-50"
+                              >
+                                <Icon.printer width={14} height={14} />
+                                Reimprimir #{it.comandaNumber}
+                              </button>
+                            )}
+                            <button
+                              onClick={() => setDevolviendo(it)}
+                              className="text-xs font-semibold text-ocupada hover:underline"
+                            >
+                              Devolver
+                            </button>
+                          </div>
                         )}
                       </li>
                     ))}
